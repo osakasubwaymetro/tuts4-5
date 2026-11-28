@@ -1,4 +1,4 @@
-// trainpos.js v1.38.1
+// trainpos.js v1.39.0
 // 1.38.1: 臨時ダイヤの選択肢に添えていた運行日（M/D）をやめて、ダイヤ名だけで表示する（選んだ時の切り替わりは1.38.0のまま）。
 // trainpos.js v1.38.0
 // 1.38.0: パターンのプルダウンに、その路線にある臨時ダイヤ（臨時ダイヤ名のあるダイヤ）を、いま見ている日に走るかどうかに関係なく全部出す。
@@ -600,11 +600,11 @@
   }
 
   async function loadMasters() {
-    if (st.modelRows && st.numberRows && st.aliasMap && st.sujiColor) return;
+    if (st.modelRows && st.numberRows && st.aliasMap && st.sujiColor && st.throughRoutes) return;
     const get = async (name) => {
       const key = "tp_master_" + name;
       let cached = null;
-      if (name === "sujitype") { // 種別の色は毎回取り直す。取れなければ前回の控え（1.36.0）
+      if (name === "sujitype" || name === "route") { // 種別の色・貫通フラグは毎回取り直す。取れなければ前回の控え（1.36.0）
         try { const res = await fetch(MASTER_BASE + name); const j = await res.json(); if (Array.isArray(j)) { if (idb()) idb().set(key, j); return j; } } catch (e) { /* 控えへ */ }
         if (idb()) { const c = await idb().get(key); if (Array.isArray(c)) return c; }
         return [];
@@ -618,7 +618,15 @@
       } catch (e) { /* ignore */ }
       return [];
     };
-    const [m, n, al, sj] = await Promise.all([get("model"), get("number"), get("stationalias"), get("sujitype")]);
+    const [m, n, al, sj, rt] = await Promise.all([get("model"), get("number"), get("stationalias"), get("sujitype"), get("route")]);
+    // 貫通フラグ（routeタブの「貫通」列がTRUEの路線）：走行位置表示で併結にまとめない（1.39.0）
+    const thr = new Set();
+    (rt || []).forEach(r => {
+      const nm = String(r["路線"] || "").trim();
+      const v = String(r["貫通"] == null ? "" : r["貫通"]).trim().toLowerCase();
+      if (nm && (v === "true" || v === "○" || v === "〇" || v === "1" || v === "yes" || v === "y" || v === "✓" || v === "☑")) thr.add(nm);
+    });
+    st.throughRoutes = thr;
     st.modelRows = m; st.numberRows = n;
     // 種別の色: (路線,種別) → #RRGGBB。空欄・形式が違うものは入れない
     const sc = new Map();
@@ -1603,8 +1611,10 @@
       // 併結：同じ位置（同じ区間・同じ進み具合）を同じ方向に進む、種別・行先が違う列車は1つにまとめて縦に並べて表示する
       const placed = [];
       const gm = new Map();
+      const isThru = p => !!(st.throughRoutes && st.throughRoutes.has(p.a.train.srcRoute || "")); // 貫通路線は併結しない（1.39.0）
       placedRaw.forEach(p => {
         const ps = p.a.pos;
+        if (isThru(p)) { placed.push(p); return; }
         const gk = [p.a.train.srcRoute || "", ps.row0, ps.row1, ps.frac.toFixed(4), ps.sign, ps.atStation ? 1 : 0, ps.sig].join("|"); // 時刻（発車・到着）も同じものだけ併結とみなす
         const g = gm.get(gk);
         if (g) { g.members.push(p.a); g.h = 67 + 55 * (g.members.length - 1); return; }
@@ -1615,6 +1625,7 @@
       const byNum = new Map();
       for (let i = 0; i < placed.length; i++) {
         const el = placed[i];
+        if (isThru(el.members[0] ? { a: el.members[0] } : el)) continue;
         const numKey = m => `${m.train.srcRoute || ""}|${m.train.trainNumber}|${trainSig(m.train)}`; // 時刻表も同じ時だけ（1.34.0）
         const nums = el.members.map(m => m.train.trainNumber ? numKey(m) : "").filter(Boolean);
         const hit = nums.map(n => byNum.get(n)).find(x => x && x !== el);
