@@ -1,4 +1,4 @@
-// trainpos.js v1.39.0
+// trainpos.js v1.40.0
 // 1.38.1: 臨時ダイヤの選択肢に添えていた運行日（M/D）をやめて、ダイヤ名だけで表示する（選んだ時の切り替わりは1.38.0のまま）。
 // trainpos.js v1.38.0
 // 1.38.0: パターンのプルダウンに、その路線にある臨時ダイヤ（臨時ダイヤ名のあるダイヤ）を、いま見ている日に走るかどうかに関係なく全部出す。
@@ -108,6 +108,7 @@
 (function () {
   "use strict";
 
+  const ROW_H_MAX = 160; // 駅間の行の高さの上限px（基準46pxの約3.5倍）
   const MASTER_BASE = "https://opensheet.elk.sh/1ZooIjdlOwsLZVjQv6KN53h4X2JYUyULYuJTuhbgk95s/";
   const DIAGRAM_SHEET_ID = "1JzY1wIGbj2Z83ItsMnMrz1xQ-cviEv50P0mOHiyi70A";
   const RIDES_URL = "https://script.google.com/macros/s/AKfycbyWTr6ejDZKkaw9owEM8yLcl6-6w5pHeyk2hWdX6Lw1INNg5ZxuhvCx7PPfOmxWHC17/exec";
@@ -1670,11 +1671,11 @@
     if (W && !keptH && maxStack(built.all) > kMax) {
       let h = Math.max(46, keptH, ...rows.map(r => r.offsetHeight));
       for (let i = 0; i < 14; i++) {
-        h = Math.ceil(h * 1.25);
+        h = Math.min(ROW_H_MAX, Math.ceil(h * 1.25)); // 上限あり（1.40.0）。上限でも3列目が要るなら、それ以上広げず横並びを許容
         rows.forEach(r => { r.style.minHeight = h + "px"; });
         centers = getCenters();
         built = build(centers);
-        if (maxStack(built.all) <= kMax) break;
+        if (maxStack(built.all) <= kMax || h >= ROW_H_MAX) break;
       }
       st.rowH[ctx.routeVal] = h;
     }
