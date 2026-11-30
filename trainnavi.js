@@ -1,4 +1,10 @@
-// trainnavi.js v1.9.0
+// trainnavi.js v1.10.0
+// 1.10.0: 小窓（PiP）でホームに戻る・他アプリに切り替えると無音になる問題の対策（実機報告）。原因は、音を出していた AudioContext と
+//        端末の音声が、Safariがバックグラウンドに行くとiOSに止められること（小窓の動画は無音だったので、音の保護になっていなかった）。
+//        対策: 合成音声を MediaStreamDestination 経由で小窓の動画の音声トラックに流し、小窓の動画の音として鳴らす（動画は小窓中は
+//        ミュート解除）。ごく小さい無音も流し続けて音声トラックを生かす。小窓の間だけこの経路を使い、普通の時は今まで通り。
+//        iOSの「再生中のメディア」にも出す（mediaSession）。止められた時は戻り次第 resume。端末の音声（読み上げ）は
+//        バックグラウンドでは鳴らせないので、小窓の間は合成音声（読み込み済み）が必須。
 // 1.9.0: 開始フローを変更（ユーザーの要望）。列車を選ぶと、いきなりナビ画面ではなく、まず音声サーバーのURLを入れる画面を出す。
 //        「音声を読み込んで開始」→ その列車で使うアナウンス文を全部、先に生成＋デコードしてから（進み具合を表示）、ナビ画面に進む。
 //        「URLを入れずに開始」→ その回は端末の音声だけ（保存済みURLは消さない）。
@@ -270,10 +276,41 @@
   }
   function stopAudioSrc() { try { if (nv.curSrc) { nv.curSrc.onended = null; nv.curSrc.stop(); } } catch (e) {} nv.curSrc = null; }
   function cancelSpeech() { stopAudioSrc(); try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {} }
+  // 小窓中は、合成音声を小窓の動画の音声トラックに流す（バックグラウンドでも止められない）（1.10.0）
+  function pipAudioTarget() {
+    const vd = nv.pipVideo;
+    if (nv.pipOn && nv.pipDest && vd && !vd.muted && !vd.paused) return nv.pipDest;
+    return nv.audio.destination;
+  }
+  function ensurePipAudio() {
+    try {
+      const vd = nv.pipVideo; if (!vd || !nv.audio || !nv.audio.createMediaStreamDestination) return false;
+      if (!nv.pipDest) {
+        nv.pipDest = nv.audio.createMediaStreamDestination();
+        const osc = nv.audio.createOscillator(), g = nv.audio.createGain(); // ほぼ無音を流し続けて、音声トラックを止めさせない
+        g.gain.value = 0.0005; osc.frequency.value = 40; osc.connect(g); g.connect(nv.pipDest); osc.start(0);
+        nv.pipKeep = osc;
+      }
+      const ms = vd.srcObject, at = nv.pipDest.stream.getAudioTracks()[0];
+      if (ms && at && !ms.getAudioTracks().length) {
+        const ns = new MediaStream([...ms.getVideoTracks(), at]);
+        vd.srcObject = ns;
+      }
+      return true;
+    } catch (e) { nv.pipErr = "audio: " + (e && e.message); return false; }
+  }
+  function pipMediaSession() {
+    try {
+      if (!navigator.mediaSession) return;
+      if (window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: "Train Navi", artist: "走行中" });
+      navigator.mediaSession.playbackState = "playing";
+      ["play", "pause"].forEach(a => { try { navigator.mediaSession.setActionHandler(a, () => { if (nv.pipVideo && nv.pipOn) nv.pipVideo.play().catch(() => {}); }); } catch (e) {} });
+    } catch (e) {}
+  }
   function playBuf(buf, text) {
     try {
       cancelSpeech();
-      const src = nv.audio.createBufferSource(); src.buffer = buf; src.connect(nv.audio.destination);
+      const src = nv.audio.createBufferSource(); src.buffer = buf; src.connect(pipAudioTarget());
       nv.speaking = true; nv.spokenAnything = true; nv.lastSaid = text + "（合成）";
       src.onended = () => { if (nv.curSrc === src) { nv.curSrc = null; nv.speaking = false; } };
       nv.curSrc = src; src.start(0);
@@ -369,6 +406,8 @@
     tts.pollTimer = setInterval(() => { if (!tts.ready && !document.hidden) ttsHealth(); }, 8000);       // 起きるまで様子を見る
     tts.vis = () => { if (document.hidden) return; ttsHealth(); };                                        // 非表示の間は止まる（戻ったらすぐ確認）
     document.addEventListener("visibilitychange", tts.vis);
+    tts.vis2 = () => { try { if (nv.audio && nv.audio.state !== "running") nv.audio.resume(); if (nv.pipOn && nv.pipVideo && nv.pipVideo.paused) nv.pipVideo.play().catch(() => {}); } catch (e) {} };
+    document.addEventListener("visibilitychange", tts.vis2);
     tts.tap = () => { try { if (nv.audio && nv.audio.state === "suspended") nv.audio.resume(); } catch (e) {} };
     document.addEventListener("pointerdown", tts.tap, true);
     ttsPrune();
@@ -376,6 +415,7 @@
   function ttsStop() {
     clearInterval(tts.keepTimer); clearInterval(tts.pollTimer); tts.keepTimer = tts.pollTimer = null;
     if (tts.vis) { document.removeEventListener("visibilitychange", tts.vis); tts.vis = null; }
+    if (tts.vis2) { document.removeEventListener("visibilitychange", tts.vis2); tts.vis2 = null; }
     if (tts.tap) { document.removeEventListener("pointerdown", tts.tap, true); tts.tap = null; }
     ttsAbort();
   }
@@ -840,15 +880,17 @@
       vd.playsInline = true; vd.setAttribute("playsinline", ""); vd.setAttribute("webkit-playsinline", "");
       vd.style.cssText = "position:fixed;left:6px;bottom:6px;width:96px;height:54px;z-index:10003;opacity:0;pointer-events:none;border:0;background:transparent"; // 見えない（小窓用）。display:noneにはしない
       document.getElementById("tnOverlay").appendChild(vd);
-      const onLeave = () => { nv.pipOn = false; clearInterval(nv.pipTimer); const b = document.getElementById("tnPipBtn"); if (b) b.textContent = "📺 小窓"; };
+      const onLeave = () => { nv.pipOn = false; clearInterval(nv.pipTimer); vd.muted = true; const b = document.getElementById("tnPipBtn"); if (b) b.textContent = "📺 小窓"; };
       vd.addEventListener("leavepictureinpicture", onLeave);
       vd.addEventListener("webkitpresentationmodechanged", () => { if (vd.webkitPresentationMode !== "picture-in-picture") onLeave(); });
+      vd.addEventListener("pause", () => { if (nv.pipOn && !vd.ended) setTimeout(() => { if (nv.pipOn && vd.paused) vd.play().catch(() => {}); }, 200); }); // バックグラウンドで止められたら再開（1.10.0）
       nv.pipVideo = vd;
     }
     const vd = nv.pipVideo;
     if (!vd.srcObject) {
       try { vd.srcObject = nv.pipCanvas.captureStream(5); } catch (e) { nv.pipErr = "captureStream: " + (e && e.message); return; }
     }
+    ensurePipAudio();
     drawPip();
     const pr = vd.play(); if (pr && pr.catch) pr.catch(e => { nv.pipErr = "play: " + (e && e.name); });
   }
@@ -858,10 +900,14 @@
     if (nv.pipOn) { closePip(); return; }
     const vd = nv.pipVideo;
     const fail = why => {
-      nv.pipOn = false; clearInterval(nv.pipTimer); btn.textContent = "📺 小窓";
+      nv.pipOn = false; clearInterval(nv.pipTimer); btn.textContent = "📺 小窓"; if (vd) vd.muted = true;
       alert("小窓にできませんでした。\n" + why + (nv.pipErr ? "\n（" + nv.pipErr + "）" : "") + "\nSafariで開いているか、iOSを最新にしているか確認してな。");
     };
     if (!vd) return fail("準備ができていません");
+    ensurePipAudio();
+    vd.muted = false; vd.defaultMuted = false; vd.volume = 1; // 小窓の動画の音として合成音声を流す（1.10.0）
+    try { const pp = vd.play(); if (pp && pp.catch) pp.catch(() => {}); } catch (e) {}
+    pipMediaSession();
     nv.pipOn = true; drawPip();
     clearInterval(nv.pipTimer); nv.pipTimer = setInterval(() => { if (nv.stops) tick(); }, 1000);
     const done = () => { btn.textContent = "📺 小窓 ON"; };
@@ -880,7 +926,7 @@
     } catch (e) { fail((e && e.name) + ": " + (e && e.message)); }
   }
   function closePip() {
-    nv.pipOn = false; clearInterval(nv.pipTimer);
+    nv.pipOn = false; clearInterval(nv.pipTimer); try { if (nv.pipVideo) nv.pipVideo.muted = true; } catch (e) {}
     try { if (document.pictureInPictureElement) document.exitPictureInPicture(); if (nv.pipVideo && nv.pipVideo.webkitSetPresentationMode && nv.pipVideo.webkitPresentationMode === "picture-in-picture") nv.pipVideo.webkitSetPresentationMode("inline"); } catch (e) {}
     const b = document.getElementById("tnPipBtn"); if (b) b.textContent = "📺 小窓";
   }
