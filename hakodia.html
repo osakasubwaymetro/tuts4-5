@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html lang="ja">
-<!-- version: 1.0.0 -->
+<!-- version: 1.1.0 -->
+<!-- 1.1.0: UI/UX監査の対応。駅名は表の先頭に共通ヘッダーとして1回だけ（12px、列が狭い時は縦書き）。運用番号・出区の列を横スクロールでも固定（sticky）。
+     運番の文字サイズ・幅を長さに合わせて調整。描く駅が無い列車の行を詰める（全部無い運用は非表示）。
+     ダイヤグラムからの ?unban= / ?train= で該当の運用・列車へスクロール＋ハイライト。dia_view.js 1.1.0（開発用ログの非表示ほか） -->
 <!-- 1.0.0: 新規追加。箱ダイヤ（運用表）。運用番号ごとに、その運用が1日に担当する全列車を横棒（箱）で表示する。
      箱は発駅〜着駅の区間、発時刻・着時刻・列車番号つき。色はsujitypeの種別色。出区・入区、併結（例 3101M(51+64)）にも対応。
      共通部品は dia_view.js 1.0.0 -->
@@ -18,20 +21,30 @@
   .section-desc { font-size: 13px; color: #888; margin-bottom: 16px; }
   #hkWrap { overflow-x: auto; background: #fff; border: 2px solid #222; border-radius: 4px; }
   .hk-title { font-size: 13px; margin: 0 0 6px; color: #333; }
-  .hk-unit { display: grid; grid-template-columns: 56px 78px 1fr 78px; border-top: 2px solid #222; }
-  .hk-unit:first-child { border-top: none; }
-  .hk-unit > div { border-left: 1px solid #222; }
-  .hk-unit > div:first-child { border-left: none; }
-  .hk-no { display: flex; align-items: center; justify-content: center; font-size: 22px; flex-direction: column; text-align: center; padding: 4px 2px; }
+  /* 列: 運用番号 | 出区 | 図 | 入区。左の2列は横スクロールしても固定（sticky） */
+  .hk-row { display: grid; border-top: 2px solid #222; background: #fff; }
+  .hk-row.hk-head { border-top: none; border-bottom: 2px solid #222; background: #f1f3f6; }
+  .hk-c { box-sizing: border-box; border-left: 1px solid #222; }
+  .hk-c:first-child { border-left: none; }
+  .hk-s1 { position: sticky; left: 0; z-index: 3; background: #fff; }
+  .hk-s2 { position: sticky; z-index: 3; background: #fff; box-shadow: 2px 0 3px -1px rgba(0,0,0,.25); }
+  .hk-head .hk-s1, .hk-head .hk-s2 { background: #f1f3f6; }
+  .hk-head .hk-io, .hk-head .hk-no { padding-top: 0 !important; }
+  .hk-no { display: flex; align-items: center; justify-content: flex-start; flex-direction: column; padding-top: 12px !important; text-align: center; padding: 4px 3px; word-break: break-all; line-height: 1.2; }
   .hk-no small { font-size: 10px; color: #777; margin-top: 4px; }
-  .hk-io { display: flex; align-items: center; justify-content: center; font-size: 11px; text-align: center; padding: 4px; color: #333; }
-  .hk-head { display: grid; grid-template-columns: 56px 78px 1fr 78px; border-bottom: 2px solid #222; background: #f1f3f6; font-size: 12px; font-weight: bold; }
-  .hk-head div { padding: 6px 2px; text-align: center; border-left: 1px solid #222; }
-  .hk-head div:first-child { border-left: none; }
-  .hk-chart { overflow: visible; }
+  .hk-io { display: flex; align-items: flex-start; padding-top: 12px !important; justify-content: center; font-size: 12px; text-align: center; padding: 4px; color: #333; }
+  .hk-hd { display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; padding: 6px 2px; text-align: center; }
+  .hk-stn { position: relative; }
+  .hk-stn span { position: absolute; bottom: 4px; transform: translateX(-50%); font-size: 12px; line-height: 1.15; white-space: nowrap; color: #222; }
+  .hk-stn.v span { writing-mode: vertical-rl; transform: translateX(-50%); letter-spacing: .05em; }
   svg text { font-family: "Hiragino Sans", "Segoe UI", sans-serif; }
   .hk-box { cursor: pointer; }
   .hk-box:hover rect.bx { fill-opacity: .35; }
+  .hk-hl .hk-s1, .hk-hl .hk-s2, .hk-hl { }
+  @keyframes hkflash { 0%, 60% { background: #fff3b0; } 100% { background: #fff; } }
+  .hk-row.hk-hl .hk-c { animation: hkflash 3.5s ease-out 1; }
+  .hk-row.hk-hl .hk-s1, .hk-row.hk-hl .hk-s2 { animation: hkflash 3.5s ease-out 1; }
+  .hk-note { font-size: 11px; color: #888; padding: 6px 10px; }
 </style>
 </head>
 <body>
@@ -52,67 +65,87 @@
 <script>checkLogin();</script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="dia_view.js?v=1.0.0"></script>
+<script src="dia_view.js?v=1.1.0"></script>
 <script>
 (function () {
   const { esc, fmt, ymd } = DiaView;
-  const ROW_H = 40, HEAD_H = 20, PAD_X = 28;
+  const ROW_H = 40, PAD_X = 28, W_IO = 84;
   let ctl = null, cur = null, hidden = new Set();
+  const first = DiaView.firstQuery; // 開いた時のURL（unban / train を受け取る）
+  let focus = { unban: first.get("unban") || "", train: first.get("train") || "" };
 
-  function colW(n) { return Math.max(46, Math.min(130, Math.floor(900 / Math.max(1, n - 1)))); }
+  const colW = n => Math.max(46, Math.min(130, Math.floor(900 / Math.max(1, n - 1))));
+  // 運番の文字サイズ・列の幅（長い運番が折り返し過ぎないように）
+  function unoStyle(data) {
+    const len = Math.max(1, ...data.units.map(u => [...String(u.unban)].length));
+    const fs = len <= 3 ? 22 : len <= 5 ? 17 : len <= 8 ? 14 : 12;
+    return { fs, w: Math.max(56, Math.min(150, Math.ceil(len * fs * 1.05) + 14)) };
+  }
+  const drawable = T => T.mapped.length > 0; // 描く駅が1つも無い列車（他路線だけを走る等）は行を作らない
 
-  // 運用1つぶんのSVG
-  function unitSvg(u, data, W) {
+  // 運用1つぶんのSVG（駅名は共通ヘッダーにあるので、ここでは縦の点線だけ）
+  function unitSvg(trains, data, W) {
     const n = data.stations.length, cw = (W - PAD_X * 2) / Math.max(1, n - 1);
     const X = i => PAD_X + i * cw;
-    const trains = u.trains.filter(T => !hidden.has(T.type || ""));
-    const H = HEAD_H + Math.max(1, trains.length) * ROW_H + 6;
+    const H = Math.max(1, trains.length) * ROW_H + 6;
     let g = "";
-    // 駅の縦線と駅名
-    data.stations.forEach((nm, i) => {
-      g += `<line x1="${X(i)}" y1="${HEAD_H - 2}" x2="${X(i)}" y2="${H}" stroke="#cfd6df" stroke-dasharray="2 3"/>`;
-      const fs = n > 14 ? 9 : 11;
-      g += `<text x="${X(i)}" y="12" font-size="${fs}" text-anchor="middle" fill="#333">${esc(nm.length > 5 && n > 10 ? nm.slice(0, 5) + "…" : nm)}</text>`;
-    });
+    data.stations.forEach((nm, i) => { g += `<line x1="${X(i)}" y1="0" x2="${X(i)}" y2="${H}" stroke="#cfd6df" stroke-dasharray="2 3"/>`; });
     trains.forEach((T, k) => {
-      const m = T.mapped; if (!m.length) return;
-      const y0 = HEAD_H + k * ROW_H;
-      const first = m[0], last = m[m.length - 1];
-      const xa = X(first.i), xb = X(last.i);
+      const m = T.mapped;
+      const y0 = k * ROW_H;
+      const f = m[0], l = m[m.length - 1];
+      const xa = X(f.i), xb = X(l.i);
       let lx = Math.min(xa, xb), rx = Math.max(xa, xb);
       if (rx - lx < 16) { lx -= 8; rx += 8; }
-      const dep = first.d != null ? first.d : first.a, arr = last.a != null ? last.a : last.d;
+      const dep = f.d != null ? f.d : f.a, arr = l.a != null ? l.a : l.d;
       const dash = T.dashed ? ' stroke-dasharray="5 3"' : "";
-      // 列車番号（併結なら 3101M(51+64) の形。自分の運番は赤）
       let label = `<tspan>${esc(T.num)}</tspan>`;
       if (T.couple) label += `<tspan>(</tspan><tspan fill="#d32f2f">${esc(T.couple[0])}</tspan><tspan>${T.couple.slice(1).map(x => "+" + esc(x)).join("")})</tspan>`;
-      const right = xa <= xb; // 右向き（駅の並びの順）か
+      const right = xa <= xb;
       g += `<g class="hk-box" data-i="${data.trains.indexOf(T)}">`
         + `<rect x="${lx}" y="${y0 + 14}" width="${rx - lx}" height="11" rx="3" class="bx" fill="${esc(T.color)}" fill-opacity=".16" stroke="${esc(T.color)}" stroke-width="1.6"${dash}/>`
         + `<path d="${right ? `M${rx - 7} ${y0 + 16} L${rx - 2} ${y0 + 19.5} L${rx - 7} ${y0 + 23}` : `M${lx + 7} ${y0 + 16} L${lx + 2} ${y0 + 19.5} L${lx + 7} ${y0 + 23}`}" fill="none" stroke="${esc(T.color)}" stroke-width="1.4"/>`
         + `<text x="${lx + 1}" y="${y0 + 11}" font-size="11.5" fill="${esc(T.color)}" font-weight="bold">${label}</text>`
-        + `<text x="${xa}" y="${y0 + 37}" font-size="10" fill="#222" text-anchor="${right ? "start" : "end"}">${fmt(dep)}</text>`
-        + `<text x="${xb}" y="${y0 + 37}" font-size="10" fill="#222" text-anchor="${right ? "end" : "start"}">${fmt(arr)}</text>`
+        + `<text x="${xa}" y="${y0 + 37}" font-size="10.5" fill="#222" text-anchor="${right ? "start" : "end"}">${fmt(dep)}</text>`
+        + `<text x="${xb}" y="${y0 + 37}" font-size="10.5" fill="#222" text-anchor="${right ? "end" : "start"}">${fmt(arr)}</text>`
         + `<rect x="${lx - 2}" y="${y0}" width="${rx - lx + 4}" height="${ROW_H - 2}" fill="transparent"/>`
         + `</g>`;
     });
-    return `<svg class="hk-chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
+  }
+
+  // 共通の駅名ヘッダー。列が狭い時は縦書き（長い駅名は8文字まで）
+  function stationHeader(data, W) {
+    const n = data.stations.length, cw = (W - PAD_X * 2) / Math.max(1, n - 1);
+    const maxLen = Math.max(...data.stations.map(x => [...x].length));
+    const vertical = cw < 12 * Math.min(maxLen, 5) + 8;
+    const cut = nm => { const a = [...nm]; return vertical ? (a.length > 8 ? a.slice(0, 7).join("") + "…" : nm) : (a.length > 6 && n > 8 ? a.slice(0, 5).join("") + "…" : nm); };
+    const shown = data.stations.map(cut);
+    const h = vertical ? Math.max(...shown.map(x => [...x].length)) * 13 + 12 : 30;
+    return { html: `<div class="hk-c hk-stn${vertical ? " v" : ""}" style="height:${h}px">${shown.map((nm, i) => `<span style="left:${PAD_X + i * cw}px" title="${esc(data.stations[i])}">${esc(nm)}</span>`).join("")}</div>`, h };
   }
 
   function render(data) {
     cur = data;
     const wrap = document.getElementById("hkWrap");
     const n = data.stations.length, W = Math.max(520, PAD_X * 2 + colW(n) * Math.max(1, n - 1));
-    const total = 56 + 78 + W + 78;
-    let html = `<div style="min-width:${total}px"><div class="hk-head" style="grid-template-columns:56px 78px ${W}px 78px"><div>運用番号</div><div>出区</div><div>${esc(data.route)}</div><div>入区</div></div>`;
+    const us = unoStyle(data), W1 = us.w, W2 = W_IO;
+    const cols = `${W1}px ${W2}px ${W}px ${W2}px`, total = W1 + W2 + W + W2;
+    let html = `<div style="min-width:${total}px"><div class="hk-row hk-head" style="grid-template-columns:${cols}">`
+      + `<div class="hk-c hk-s1 hk-hd" style="left:0">運用番号</div><div class="hk-c hk-s2 hk-hd" style="left:${W1}px">出区</div>`
+      + stationHeader(data, W).html + `<div class="hk-c hk-hd">入区</div></div>`;
+    let skipped = 0;
     data.units.forEach(u => {
-      const vis = u.trains.filter(T => !hidden.has(T.type || ""));
-      html += `<div class="hk-unit" style="grid-template-columns:56px 78px ${W}px 78px">`
-        + `<div class="hk-no">${esc(u.unban)}<small>${u.cars ? u.cars + "両" : ""}${u.diaName ? "<br>" + esc(u.diaName) : ""}</small></div>`
-        + `<div class="hk-io">${esc(u.depot)}</div>`
-        + `<div>${vis.length ? unitSvg(u, data, W) : '<div style="padding:12px;font-size:12px;color:#999">（表示する列車がありません）</div>'}</div>`
-        + `<div class="hk-io">${esc(u.inbound)}</div></div>`;
+      const all = u.trains.filter(drawable);
+      if (!all.length) { skipped++; return; }
+      const vis = all.filter(T => !hidden.has(T.type || ""));
+      html += `<div class="hk-row" data-unit="${esc(u.unban)}" data-key="${esc(u.key)}" style="grid-template-columns:${cols}">`
+        + `<div class="hk-c hk-s1 hk-no" style="left:0;font-size:${us.fs}px">${esc(u.unban)}<small>${u.cars ? u.cars + "両" : ""}${u.diaName ? "<br>" + esc(u.diaName) : ""}</small></div>`
+        + `<div class="hk-c hk-s2 hk-io" style="left:${W1}px">${esc(u.depot)}</div>`
+        + `<div class="hk-c">${vis.length ? unitSvg(vis, data, W) : '<div style="padding:12px;font-size:12px;color:#999">（表示する列車がありません）</div>'}</div>`
+        + `<div class="hk-c hk-io">${esc(u.inbound)}</div></div>`;
     });
+    if (skipped) html += `<div class="hk-note">この路線の駅を通らない運用が${skipped}件あるため、表示していません</div>`;
     html += `</div>`;
     wrap.innerHTML = html; wrap.style.display = data.units.length ? "" : "none";
     wrap.querySelectorAll(".hk-box").forEach(el => {
@@ -122,6 +155,23 @@
         DiaView.openDetail(T, [{ label: "ダイヤグラムで見る", href: "diagraph.html?" + q }]);
       };
     });
+  }
+
+  // 他のページ（ダイヤグラム）から ?unban= / ?train= で来た時、その運用（列車）へスクロールして目立たせる
+  function applyFocus() {
+    if (!focus.unban && !focus.train) return;
+    const wrap = document.getElementById("hkWrap");
+    let row = null, box = null;
+    if (focus.train) {
+      const T = cur.trains.find(t => t.num === focus.train && (!focus.unban || t.unban === focus.unban)) || cur.trains.find(t => t.num === focus.train);
+      if (T) { box = wrap.querySelector(`.hk-box[data-i="${cur.trains.indexOf(T)}"]`); row = box ? box.closest(".hk-row") : null; }
+    }
+    if (!row && focus.unban) row = [...wrap.querySelectorAll(".hk-row[data-unit]")].find(r => r.getAttribute("data-unit") === focus.unban) || null;
+    focus = { unban: "", train: "" };
+    if (!row) return;
+    row.classList.add("hk-hl");
+    (box || row).scrollIntoView({ block: box ? "center" : "start", inline: "nearest" }); // 運用だけ指定の時は、運用番号の見える先� 頭に合わせる
+    if (box) { const r = box.querySelector("rect.bx"); if (r) { r.setAttribute("stroke-width", "3.2"); } }
   }
 
   function legend(data) {
@@ -141,7 +191,7 @@
       st.textContent = data.units.length ? "" : "この日・このパターンで走る運用が見つかりませんでした";
       document.getElementById("hkWarn").innerHTML = data.warns.map(w => `<div class="dv-warn">${esc(w)}</div>`).join("");
       document.getElementById("hkTitle").textContent = `${data.route}（${data.company || ""}） ${ymd(data.evalDate)} ${s.pattern === "auto" ? "" : "［" + (s.pattern.startsWith("dia:") ? s.pattern.slice(4) : s.pattern === "weekday" ? "平日ダイヤ" : "土休日ダイヤ") + "］"} 運用${data.units.length}・列車${data.trains.length}`;
-      hidden = new Set(); legend(data); render(data);
+      hidden = new Set(); legend(data); render(data); applyFocus();
       try { history.replaceState(null, "", "?" + new URLSearchParams({ company: s.company, route: s.route, date: ymd(s.date), pattern: s.pattern })); } catch (e) { /* ignore */ }
       window.__hk = data;
     } catch (e) { st.className = "dv-status err"; st.textContent = "読み込めませんでした: " + (e && e.message ? e.message : e); }

@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="ja">
-<!-- version: 1.0.0 -->
+<!-- version: 1.1.0 -->
+<!-- 1.1.0: UI/UX監査の対応（密度対策）。本数が多い路線では、初期の拡大を本数に応じて上げ、線を細く・薄くする。
+     スジの選択は、線の近くをタップした時に一番近い列車を選ぶ方式に変更（本数が多くても押せる・描画も軽い）。
+     列車番号は、ズームが十分な時だけ、重ならないものだけ表示。向き（↓/↑）での絞り込みを追加。
+     ?unban=（箱ダイヤから）で、その運用の列車だけ濃く表示。dia_view.js 1.1.0（開発用ログの非表示ほか） -->
 <!-- 1.0.0: 新規追加。ダイヤグラム（運行図表）。横軸＝時間、縦軸＝駅。路線の全列車のスジを種別色で描く。
      スジをタップすると列車の時刻表・詳細を表示。種別ごとの表示切り替え、横方向の拡大縮小つき。共通部品は dia_view.js 1.0.0 -->
 <head>
@@ -24,7 +28,8 @@
   #dgLabels div { position: absolute; left: 0; right: 0; transform: translateY(-50%); font-size: 11px; text-align: right; padding-right: 6px; box-sizing: border-box; line-height: 1.15; }
   #dgScroll { flex: 1; overflow-x: auto; }
   svg text { font-family: "Hiragino Sans", "Segoe UI", sans-serif; }
-  .dg-line { cursor: pointer; }
+  #dgScroll svg { cursor: pointer; }
+  .dg-tools select { font-size: 16px; padding: 3px 6px; }
 </style>
 </head>
 <body>
@@ -38,8 +43,9 @@
   <div id="dgTitle" class="dg-title"></div>
   <div class="dg-tools" id="dgTools" style="display:none">
     <span>横の拡大:</span><button type="button" id="dgMinus">－</button><button type="button" id="dgPlus">＋</button>
-    <label><input type="checkbox" id="dgNum"> 列車番号を表示</label>
-    <span id="dgSel" style="color:#004C97"></span>
+    <label><input type="checkbox" id="dgNum"> 列車番号を表示（拡大時）</label>
+    <label>向き <select id="dgDir"><option value="">すべて</option><option value="d">↓ 図の下向き</option><option value="u">↑ 図の上向き</option></select></label>
+    <span id="dgZ" style="color:#777"></span><span id="dgSel" style="color:#004C97"></span>
   </div>
   <div id="dgBox"><div id="dgFlex"><div id="dgLabels"></div><div id="dgScroll"></div></div></div>
 </main>
@@ -50,65 +56,90 @@
 <script>checkLogin();</script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="dia_view.js?v=1.0.0"></script>
+<script src="dia_view.js?v=1.1.0"></script>
 <script>
 (function () {
   const { esc, fmt, ymd } = DiaView;
-  const GAP = 52, TOP = 26, BOT = 22;
-  const ZOOMS = [50, 70, 100, 140, 200, 280, 400];
-  let ctl = null, cur = null, hidden = new Set(), zi = 2, selNum = null, showNum = false;
-  try { const z = +localStorage.getItem("dg_zoom"); if (z >= 0 && z < ZOOMS.length) zi = z; } catch (e) { /* ignore */ }
+  const TOP = 26, BOT = 22;
+  const ZOOMS = [50, 70, 100, 140, 200, 280, 400, 560];
+  let ctl = null, cur = null, hidden = new Set(), zi = 2, zUser = false, selNum = null, selUnban = null, showNum = false, dir = "";
+  let segsAll = [];  // 直近の描画の、線分（クリックの当たり判定用）
+  try { const z = localStorage.getItem("dg_zoom"); if (z !== null && +z >= 0 && +z < ZOOMS.length) { zi = +z; zUser = true; } } catch (e) { /* ignore */ }
+  const first = DiaView.firstQuery;
+  selNum = first.get("train") || null; selUnban = first.get("unban") || null;
+
+  // 本数に応じた初期の拡大・線の太さ・濃さ
+  const autoZoom = n => n > 1500 ? 5 : n > 600 ? 4 : n > 250 ? 3 : 2;
+  const styleFor = n => n > 1500 ? { sw: 0.8, op: 0.62 } : n > 600 ? { sw: 1.0, op: 0.75 } : n > 250 ? { sw: 1.2, op: 0.9 } : { sw: 1.5, op: 1 };
+  const dirOf = T => (T.mapped[T.mapped.length - 1].i >= T.mapped[0].i) ? "d" : "u";
 
   function render() {
     const data = cur; if (!data) return;
-    const trains = data.trains.filter(T => T.mapped.length >= 2 && !hidden.has(T.type || ""));
+    const trains = data.trains.filter(T => T.mapped.length >= 2 && !hidden.has(T.type || "") && (!dir || dirOf(T) === dir));
     let lo = Infinity, hi = -Infinity;
     data.trains.forEach(T => T.mapped.forEach(s => [s.a, s.d].forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } })));
     if (!isFinite(lo)) { document.getElementById("dgBox").style.display = "none"; return; }
     const h0 = Math.floor(lo / 3600), h1 = Math.ceil(hi / 3600);
-    const pph = ZOOMS[zi], n = data.stations.length;
+    const pph = ZOOMS[zi], n = data.stations.length, GAP = n > 30 ? 34 : n > 18 ? 42 : 52;
     const W = (h1 - h0) * pph + 24, H = TOP + (n - 1) * GAP + BOT;
     const X = t => 12 + (t - h0 * 3600) / 3600 * pph, Y = i => TOP + i * GAP;
+    const sty = styleFor(trains.length);
     let g = "";
-    for (let h = h0; h <= h1; h++) { // 時刻の縦線
-      const x = X(h * 3600), major = true;
-      g += `<line x1="${x}" y1="${TOP - 6}" x2="${x}" y2="${H - BOT + 4}" stroke="${major ? "#d5dae0" : "#eee"}"/>`;
+    for (let h = h0; h <= h1; h++) {
+      const x = X(h * 3600);
+      g += `<line x1="${x}" y1="${TOP - 6}" x2="${x}" y2="${H - BOT + 4}" stroke="#d5dae0"/>`;
       g += `<text x="${x}" y="14" font-size="11" text-anchor="middle" fill="#555">${h}</text><text x="${x}" y="${H - 6}" font-size="11" text-anchor="middle" fill="#555">${h}</text>`;
       if (pph >= 140) for (let k = 1; k < 6; k++) { const xm = X(h * 3600 + k * 600); g += `<line x1="${xm}" y1="${TOP - 4}" x2="${xm}" y2="${H - BOT + 2}" stroke="#f0f2f5"/>`; }
     }
     for (let i = 0; i < n; i++) g += `<line x1="0" y1="${Y(i)}" x2="${W}" y2="${Y(i)}" stroke="#aeb7c2"/>`;
-    // スジ。選んだ列車があれば最後に描いて前面に出す
-    const drawOne = (T, sel, dim) => {
-      const pts = [];
-      T.mapped.forEach(s => { if (s.a != null) pts.push([X(s.a), Y(s.i)]); if (s.d != null && s.d !== s.a) pts.push([X(s.d), Y(s.i)]); if (s.a == null && s.d == null) return; });
-      if (pts.length < 2) return "";
-      const p = pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ");
-      const dash = T.dashed ? ' stroke-dasharray="5 3"' : "";
-      let s = `<g class="dg-line" data-i="${data.trains.indexOf(T)}"><polyline points="${p}" fill="none" stroke="${esc(T.color)}" stroke-width="${sel ? 3.2 : 1.4}"${dash} stroke-linejoin="round" opacity="${dim ? 0.18 : 1}"/>`
-        + `<polyline points="${p}" fill="none" stroke="transparent" stroke-width="11"/>`;
-      if (showNum || sel) { const q = pts[0], tn = T.num + (T.couple ? "(" + T.couple.join("+") + ")" : ""); s += `<text x="${(q[0] + 3).toFixed(1)}" y="${(q[1] + (pts[1][1] >= q[1] ? 11 : -4)).toFixed(1)}" font-size="${sel ? 11 : 9}" fill="${esc(T.color)}" font-weight="${sel ? "bold" : "normal"}" opacity="${dim ? 0.3 : 1}">${esc(tn)}</text>`; }
-      return s + `</g>`;
-    };
-    let selT = null;
-    trains.forEach(T => { const isSel = selNum != null && T.num === selNum; if (isSel) { selT = (selT || []); selT.push(T); } else g += drawOne(T, false, selNum != null); });
-    (selT || []).forEach(T => { g += drawOne(T, true, false); });
+
+    segsAll = [];
+    const isSel = T => (selNum != null && T.num === selNum) || (selUnban != null && selNum == null && T.unban === selUnban);
+    const anySel = selNum != null || selUnban != null;
+    const ptsOf = T => { const pts = []; T.mapped.forEach(s => { if (s.a != null) pts.push([X(s.a), Y(s.i)]); if (s.d != null && s.d !== s.a) pts.push([X(s.d), Y(s.i)]); }); return pts; };
+    const line = (T, pts, sw, op) => `<polyline points="${pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ")}" fill="none" stroke="${esc(T.color)}" stroke-width="${sw}"${T.dashed ? ' stroke-dasharray="5 3"' : ""} stroke-linejoin="round" opacity="${op}"/>`;
+    const sels = [], placed = new Set();
+    const wantNum = showNum && pph >= 200;
+    trains.forEach(T => {
+      const pts = ptsOf(T); if (pts.length < 2) return;
+      segsAll.push({ T, pts });
+      if (isSel(T)) { sels.push({ T, pts }); return; }
+      g += line(T, pts, sty.sw, anySel ? Math.min(0.14, sty.op) : sty.op);
+      if (wantNum) { // 番号は、近くに他の番号が無い時だけ（重なって読めなくなるのを防ぐ）
+        const q = pts[0], cx = Math.floor(q[0] / 44), cy = Math.floor(q[1] / 11);
+        let ok = true; for (let dx = -1; dx <= 1 && ok; dx++) for (let dy = 0; dy <= 0 && ok; dy++) if (placed.has((cx + dx) + "," + (cy + dy))) ok = false;
+        if (ok) { placed.add(cx + "," + cy); g += `<text x="${(q[0] + 2).toFixed(1)}" y="${(q[1] + (pts[1][1] >= q[1] ? 10 : -3)).toFixed(1)}" font-size="9" fill="${esc(T.color)}">${esc(T.num)}</text>`; }
+      }
+    });
+    sels.forEach(({ T, pts }) => { // 選んだ列車（箱ダイヤから来た時は、その運用の列車）は太く・番号つきで前面に
+      g += line(T, pts, 3.2, 1);
+      const q = pts[0]; g += `<text x="${(q[0] + 3).toFixed(1)}" y="${(q[1] + (pts[1][1] >= q[1] ? 12 : -4)).toFixed(1)}" font-size="11" font-weight="bold" fill="${esc(T.color)}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(T.num)}${T.couple ? "(" + esc(T.couple.join("+")) + ")" : ""}</text>`;
+    });
     document.getElementById("dgScroll").innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
     document.getElementById("dgLabels").style.height = H + "px";
     document.getElementById("dgLabels").innerHTML = data.stations.map((nm, i) => `<div style="top:${Y(i)}px">${esc(nm)}</div>`).join("");
     document.getElementById("dgBox").style.display = "block";
     document.getElementById("dgTools").style.display = "";
-    document.getElementById("dgSel").textContent = selNum != null ? `選択中: ${selNum}（図の余白をタップで解除）` : "";
-    document.querySelectorAll(".dg-line").forEach(el => {
-      el.onclick = ev => {
-        ev.stopPropagation();
-        const T = data.trains[+el.getAttribute("data-i")]; if (!T) return;
-        selNum = T.num;
-        const q = new URLSearchParams({ company: data.company, route: data.route, date: ymd(data.evalDate), pattern: data.pattern, unban: T.unban });
-        DiaView.openDetail(T, [{ label: "箱ダイヤで見る", href: "hakodia.html?" + q }]);
+    document.getElementById("dgSel").textContent = selNum != null ? `選択中: ${selNum}（図の余白をタップで解除）` : selUnban != null ? `運用 ${selUnban} の列車を表示中（図の余白をタップで解除）` : "";
+    document.getElementById("dgZ").textContent = `${trains.length}本・${pph}px/時`;
+    document.querySelector("#dgScroll svg").onclick = ev => {
+      const r = ev.currentTarget.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      let best = null, bd = 10; // 10px以内で、一番近い列車
+      segsAll.forEach(({ T, pts }) => {
+        for (let k = 1; k < pts.length; k++) {
+          const [x1, y1] = pts[k - 1], [x2, y2] = pts[k]; const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
+          let t = L ? ((x - x1) * dx + (y - y1) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+          const d = Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
+          if (d < bd) { bd = d; best = T; }
+        }
+      });
+      if (best) {
+        selNum = best.num; selUnban = null;
+        const q = new URLSearchParams({ company: data.company, route: data.route, date: ymd(data.evalDate), pattern: data.pattern, unban: best.unban });
+        DiaView.openDetail(best, [{ label: "箱ダイヤで見る", href: "hakodia.html?" + q }]);
         render();
-      };
-    });
-    document.querySelector("#dgScroll svg").onclick = () => { if (selNum != null) { selNum = null; render(); } };
+      } else if (selNum != null || selUnban != null) { selNum = null; selUnban = null; render(); }
+    };
   }
 
   function legend(data) {
@@ -128,15 +159,18 @@
       st.textContent = data.trains.length ? "" : "この日・このパターンで走る列車が見つかりませんでした";
       document.getElementById("dgWarn").innerHTML = data.warns.map(w => `<div class="dv-warn">${esc(w)}</div>`).join("");
       document.getElementById("dgTitle").textContent = `${data.route}（${data.company || ""}） ${ymd(data.evalDate)} ${s.pattern === "auto" ? "" : "［" + (s.pattern.startsWith("dia:") ? s.pattern.slice(4) : s.pattern === "weekday" ? "平日ダイヤ" : "土休日ダイヤ") + "］"} 列車${data.trains.length}`;
-      cur = data; hidden = new Set(); selNum = (new URLSearchParams(location.search)).get("train") || null; legend(data); render();
+      cur = data; hidden = new Set(); if (!zUser) zi = autoZoom(data.trains.length);
+      legend(data); render();
       try { history.replaceState(null, "", "?" + new URLSearchParams({ company: s.company, route: s.route, date: ymd(s.date), pattern: s.pattern })); } catch (e) { /* ignore */ }
       window.__dg = data;
     } catch (e) { st.className = "dv-status err"; st.textContent = "読み込めませんでした: " + (e && e.message ? e.message : e); }
   }
 
-  document.getElementById("dgPlus").onclick = () => { if (zi < ZOOMS.length - 1) { zi++; try { localStorage.setItem("dg_zoom", zi); } catch (e) { /* ignore */ } render(); } };
-  document.getElementById("dgMinus").onclick = () => { if (zi > 0) { zi--; try { localStorage.setItem("dg_zoom", zi); } catch (e) { /* ignore */ } render(); } };
+  const setZ = d => { const z = zi + d; if (z < 0 || z >= ZOOMS.length) return; zi = z; zUser = true; try { localStorage.setItem("dg_zoom", zi); } catch (e) { /* ignore */ } render(); };
+  document.getElementById("dgPlus").onclick = () => setZ(1);
+  document.getElementById("dgMinus").onclick = () => setZ(-1);
   document.getElementById("dgNum").onchange = e => { showNum = e.target.checked; render(); };
+  document.getElementById("dgDir").onchange = e => { dir = e.target.value; render(); };
   (async () => {
     ctl = await DiaView.mountControls(document.getElementById("dgCtl"), run);
     if (ctl.empty) { const st = document.getElementById("dgStatus"); st.className = "dv-status err"; st.textContent = "路線の一覧を取得できませんでした"; return; }

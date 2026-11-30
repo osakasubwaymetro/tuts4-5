@@ -1,5 +1,8 @@
 // dia_view.js
-// version: 1.0.0
+// version: 1.1.0
+// 1.1.0: UI/UX監査の対応。(1) 画面左下の開発用ログ（[DiagramStatic] …ms の黒いボックス）をこの共通部品を使うページでは非表示に
+//        （?debug=1 か localStorage dv_debug=1 の時だけ出す）。(2) 選択欄の文字を16pxに（iPhoneでタップ時に自動ズームしない）。
+//        (3) 運番の幅・文字サイズを長さに合わせて決める。(4) 初回に開いた時のURLの値（unban / train）を DiaView.firstQuery で渡す。
 // 1.0.0: 新規。箱ダイヤ（hakodia.html）とダイヤグラム（diagraph.html）の共通部品。
 //        ・既存の路線JSON（DiagramStatic: ダイヤ一覧＋運番シート）から、指定した日・パターンに走る列車を取り出す（新しいデータ形式は不要）
 //        ・駅の並びはマスタの station タブ、色はマスタの sujitype タブ（路線×種別のカラーコード）
@@ -274,8 +277,8 @@
     st.textContent = `
 .dv-ctl{background:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 4px 12px rgba(0,0,0,.08);margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
 .dv-ctl label{display:block;font-size:11px;font-weight:bold;color:#555;margin-bottom:3px}
-.dv-ctl select,.dv-ctl input{padding:7px 9px;border:1.5px solid #ddd;border-radius:8px;font-size:13px;font-family:inherit;background:#fafafa;max-width:46vw}
-.dv-ctl button{padding:8px 14px;border:none;border-radius:8px;background:#004C97;color:#fff;font-size:13px;font-weight:bold;cursor:pointer}
+.dv-ctl select,.dv-ctl input{padding:7px 9px;border:1.5px solid #ddd;border-radius:8px;font-size:16px;font-family:inherit;background:#fafafa;max-width:46vw}
+.dv-ctl button{padding:9px 16px;border:none;border-radius:8px;background:#004C97;color:#fff;font-size:15px;font-weight:bold;cursor:pointer}
 .dv-status{font-size:13px;color:#888;text-align:center;padding:18px 0}.dv-status.err{color:#E60012}
 .dv-warn{font-size:12px;color:#a15c00;background:#fff6e5;border-radius:8px;padding:6px 10px;margin-bottom:8px}
 .dv-legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
@@ -368,5 +371,13 @@
     return api;
   }
 
-  window.DiaView = { load, openDetail, mountControls, fmt, esc, ymd, serviceDate, RED_TYPES, injectStyle };
+  // 開発用ログ（diagram_static.js が左下に出す黒いボックス）は本番では出さない。?debug=1 か localStorage dv_debug=1 の時だけ出す
+  try {
+    if (!/[?&]debug=1/.test(location.search) && lsGet("dv_debug", "") !== "1") {
+      const hs = document.createElement("style"); hs.textContent = "#diagLogBox{display:none!important}"; (document.head || document.documentElement).appendChild(hs);
+    }
+  } catch (e) { /* ignore */ }
+  const firstQuery = new URLSearchParams(location.search);
+
+  window.DiaView = { firstQuery, load, openDetail, mountControls, fmt, esc, ymd, serviceDate, RED_TYPES, injectStyle };
 })();
