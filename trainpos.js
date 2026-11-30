@@ -1,4 +1,9 @@
-// trainpos.js v1.40.0
+// trainpos.js v1.41.0
+// 1.41.0: 車番投稿に対応。編成（アイコン）をタップして出るシートに「車番投稿」ボタンを追加。形式（表示中の路線で絞る）→車番（numberタブ）を選んで、
+//        車番投稿のGAS（スプレッドシート「tuts4-車番投稿」）に投稿できる（乗らなくても編成を付けられる）。
+//        表示は、その日（運行日）の投稿をGASから取り、(ダイヤID, 運番, 編成位置) ごとに最後の1件を、その運用の全列車の編成に反映。
+//        優先順位: 乗車記録 ＞ 車番投稿 ＞ 所定形式。アイコンは車番の画像URL → 無ければ形式の画像URL。投稿後はその場で表示に反映（約1分ごとに取り直し）。
+//        編成位置(pos)は、併結ならタップした編成が前から何番目か、単独は1。送信方式は乗車記録と同じ（mode:"no-cors"のJSON POST）。
 // 1.38.1: 臨時ダイヤの選択肢に添えていた運行日（M/D）をやめて、ダイヤ名だけで表示する（選んだ時の切り替わりは1.38.0のまま）。
 // trainpos.js v1.38.0
 // 1.38.0: パターンのプルダウンに、その路線にある臨時ダイヤ（臨時ダイヤ名のあるダイヤ）を、いま見ている日に走るかどうかに関係なく全部出す。
@@ -109,6 +114,8 @@
   "use strict";
 
   const ROW_H_MAX = 160; // 駅間の行の高さの上限px（基準46pxの約3.5倍）
+  const POSTS_URL = "https://script.google.com/macros/s/AKfycbzr8L-dw5CNC-YA9vkEAHMZnLQOFFIp8X9sjM9DptcIcbVIKEcTo50NDB4DojJKrlJ4SQ/exec"; // 車番投稿のGAS
+  const POSTS_REFRESH_MS = 60 * 1000;
   const MASTER_BASE = "https://opensheet.elk.sh/1ZooIjdlOwsLZVjQv6KN53h4X2JYUyULYuJTuhbgk95s/";
   const DIAGRAM_SHEET_ID = "1JzY1wIGbj2Z83ItsMnMrz1xQ-cviEv50P0mOHiyi70A";
   const RIDES_URL = "https://script.google.com/macros/s/AKfycbyWTr6ejDZKkaw9owEM8yLcl6-6w5pHeyk2hWdX6Lw1INNg5ZxuhvCx7PPfOmxWHC17/exec";
@@ -280,6 +287,7 @@
       group.forEach(r => splitSlash(r["行先"]).forEach(b => bounds.add(b)));
       out.push({
         unban: listRow["運番"] || "",
+        diaId: String(listRow["ID"] || ""), company: String(listRow["会社"] || ""), // 車番投稿のキー
         trainNumber: group[0]["列車番号"] || "",
         dayType, dayRaw, isExtra: isTrue(listRow["臨時"]),
         extraDiaName: String(listRow["臨時ダイヤ名"] || "").trim(), // 値がある行＝臨時ダイヤ（空なら臨時列車か通常ダイヤ）
@@ -665,6 +673,124 @@
       }
     }
     return FALLBACK_TRAIN_IMAGE;
+  }
+
+  /* ---------- 車番投稿（1.41.0） ---------- */
+  const postKey = (diaId, unban, pos) => `${diaId}|${unban}|${pos}`;
+  function fetchPosts(dk) {
+    st.posts = st.posts || new Map();
+    let e = st.posts.get(dk);
+    if (!e) { e = { at: 0, idx: new Map(), loading: false, ok: false, sig: "" }; st.posts.set(dk, e); }
+    if (e.loading) return;
+    e.loading = true; e.at = Date.now();
+    fetch(POSTS_URL + "?date=" + encodeURIComponent(dk), { cache: "no-store" })
+      .then(r => r.json())
+      .then(j => {
+        if (!j || !j.ok || !Array.isArray(j.posts)) return;
+        const idx = new Map(); // 時系列順に来るので、後のものが同じキーを上書き＝最後の1件
+        j.posts.forEach(x => { const pos = parseInt(x.pos, 10) || 1; idx.set(postKey(String(x.diaId || ""), String(x.unban || ""), pos), { model: String(x.model || ""), number: String(x.number || ""), ts: x.ts }); });
+        const sig = JSON.stringify([...idx.entries()]);
+        e.idx = idx; e.ok = true;
+        if (sig !== e.sig) { e.sig = sig; if (st.on) renderLayer(); }
+      })
+      .catch(() => { /* 取れなくても表示は今まで通り */ })
+      .finally(() => { e.loading = false; e.at = Date.now(); });
+  }
+  // 運行日(dk)の投稿の索引。無ければ取りに行く（過去日は一度取れたら取り直さない）
+  function postsIdx(dk) {
+    st.posts = st.posts || new Map();
+    const e = st.posts.get(dk);
+    if (!e) { fetchPosts(dk); return null; }
+    const past = dk < dateKey(currentNow().date);
+    if (!e.loading && !(e.ok && past) && Date.now() - e.at > POSTS_REFRESH_MS) fetchPosts(dk);
+    return e.idx;
+  }
+  // 運用（train）の、その日・編成位置pos の投稿（投稿直後の分を先に見る）
+  function postFm(train, serviceDate, pos) {
+    if (!train || !train.diaId) return null;
+    const dk = dateKey(serviceDate), key = postKey(train.diaId, train.unban || "", pos);
+    const now = Date.now();
+    st.localPosts = (st.localPosts || []).filter(l => now - l.at < 180000);
+    const loc = [...st.localPosts].reverse().find(l => l.dk === dk && l.key === key);
+    const idx = postsIdx(dk);
+    const sv = idx && idx.get(key);
+    const x = loc || sv;
+    if (!x || (!x.model && !x.number)) return null;
+    return { model: x.model, number: x.number, pos, count: 0, fromPost: true };
+  }
+  function openPostDialog(train, serviceDate, pos) {
+    const old = document.getElementById("tpPostDlg"); if (old) old.remove();
+    const route = train.srcRoute || (st.ctx && st.ctx.routeVal) || "";
+    const dk = dateKey(serviceDate);
+    const ov = document.createElement("div");
+    ov.id = "tpPostDlg";
+    ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10002;display:flex;align-items:center;justify-content:center;padding:16px;";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#fff;color:#222;width:min(420px,100%);border-radius:14px;padding:16px;box-shadow:0 6px 24px rgba(0,0,0,.3);max-height:90vh;overflow:auto;";
+    const sel = "width:100%;padding:10px;border:1.5px solid #ccc;border-radius:8px;font-size:16px;background:#fafafa;box-sizing:border-box;margin:4px 0 12px;";
+    box.innerHTML = `<div style="font-weight:700;font-size:16px;margin-bottom:4px;">🚃 車番投稿</div>
+      <div style="font-size:12px;color:#666;margin-bottom:12px;">${esc(route)} 運番${esc(train.unban || "")}（${esc(dk)}）・${pos}番目の編成${train.trainNumber ? "・" + esc(train.trainNumber) : ""}</div>
+      <label style="font-size:12px;font-weight:700;color:#555;">車両形式</label><select id="tpPostModel" style="${sel}"></select>
+      <label style="font-size:12px;font-weight:700;color:#555;">車番</label><select id="tpPostNum" style="${sel}"></select>
+      <div id="tpPostMsg" style="font-size:12px;min-height:16px;margin-bottom:8px;color:#666;"></div>
+      <button type="button" id="tpPostGo" style="display:block;width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;font-weight:700;background:#1e6fd9;color:#fff;">投稿する</button>
+      <button type="button" id="tpPostCancel" style="display:block;width:100%;margin-top:8px;padding:11px;border:0;border-radius:10px;font-size:15px;background:transparent;color:#666;">キャンセル</button>`;
+    ov.appendChild(box); document.body.appendChild(ov);
+    ov.onclick = e => { if (e.target === ov) ov.remove(); };
+    box.querySelector("#tpPostCancel").onclick = () => ov.remove();
+    const msg = box.querySelector("#tpPostMsg"), selM = box.querySelector("#tpPostModel"), selN = box.querySelector("#tpPostNum"), go = box.querySelector("#tpPostGo");
+    const cur = postFm(train, serviceDate, pos);
+    const fill = async () => {
+      msg.textContent = "車両マスタを読み込み中…";
+      try { if (!st.modelRows || !st.numberRows) await loadMasters(); } catch (e) { /* 下で判定 */ }
+      const models = st.modelRows || [], numbers = st.numberRows || [];
+      if (!models.length && !numbers.length) { msg.style.color = "#c62828"; msg.textContent = "車両マスタを読み込めませんでした"; go.disabled = true; return; }
+      const onRoute = new Set(), all = new Set();
+      models.forEach(r => {
+        const m = String(r["車両形式"] || "").trim(); if (!m) return; all.add(m);
+        if (String(r["路線"] || "").split(/[,、\/\n]/).map(x => x.trim()).includes(route)) onRoute.add(m);
+      });
+      const list = [...(onRoute.size ? onRoute : all)];
+      msg.textContent = onRoute.size ? "" : "この路線の形式がマスタに無いため、すべての形式を出しています";
+      selM.innerHTML = `<option value="">形式を選んでください</option>` + list.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+      const fillNum = () => {
+        const m = selM.value;
+        const rows = numbers.filter(r => String(r["車両形式"] || "").trim() === m);
+        const seen = new Set(), opts = [];
+        rows.forEach(r => {
+          const n = cleanNum(r["車番"]); if (!n || seen.has(n)) return; seen.add(n);
+          const memo = String(r["備考"] || "").trim();
+          const since = new Date(String(r["入場いつから"] || "").replace(/\//g, "-")); // 入場前の車番は注記
+          const before = !isNaN(since) && since > serviceDate ? "［入場前］" : "";
+          opts.push(`<option value="${esc(n)}">${esc(n)}${before}${memo ? "（" + esc(memo) + "）" : ""}</option>`);
+        });
+        selN.innerHTML = m ? (`<option value="">車番を選んでください</option>` + opts.join("")) : `<option value="">先に形式を選んでください</option>`;
+        selN.disabled = !m;
+      };
+      selM.onchange = () => { fillNum(); };
+      if (cur && cur.model && list.includes(cur.model)) { selM.value = cur.model; fillNum(); if (cur.number) selN.value = cleanNum(cur.number); } else fillNum();
+    };
+    fill();
+    go.onclick = () => {
+      const model = selM.value, number = selN.value;
+      if (!model || !number) { msg.style.color = "#c62828"; msg.textContent = "形式と車番を選んでください"; return; }
+      go.disabled = true; msg.style.color = "#666"; msg.textContent = "投稿中…";
+      const payload = {
+        date: dk, company: train.company || (st.ctx && st.ctx.company) || "", route, diaId: train.diaId || "", unban: train.unban || "",
+        model, number, trainNo: train.trainNumber || "", pos, poster: (function () { try { return localStorage.getItem("username") || ""; } catch (e) { return ""; } })()
+      };
+      // 送信方式は乗車記録（index→GAS）と同じ：mode:"no-cors" のJSON POST（GASのリダイレクトの都合で、応答は読めない）
+      fetch(POSTS_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+        .then(() => {
+          st.localPosts = st.localPosts || [];
+          st.localPosts.push({ dk, key: postKey(payload.diaId, payload.unban, pos), model, number, at: Date.now() });
+          const e = st.posts && st.posts.get(dk); if (e) e.at = 0; // 次の描画で取り直す
+          ov.remove();
+          if (st.on) renderLayer();
+          setTimeout(() => { const e2 = st.posts && st.posts.get(dk); if (e2) { e2.at = 0; if (st.on) renderLayer(); } }, 4000); // GAS側の反映を待ってもう一度
+        })
+        .catch(err => { go.disabled = false; msg.style.color = "#c62828"; msg.textContent = "送信できませんでした。通信を確認してもう一度試してください"; console.error(err); });
+    };
   }
 
   // 日付キー|駅|HH:MM → 乗車記録[]
@@ -1391,7 +1517,7 @@
       coupled: members.length > 1 ? members.map(pick) : null
     };
   }
-  function askIconAction(train, members, pos) {
+  function askIconAction(train, members, pos, post) {
     const old = document.getElementById("tpActSheet"); if (old) old.remove();
     const ov = document.createElement("div");
     ov.id = "tpActSheet";
@@ -1416,6 +1542,7 @@
       try { localStorage.setItem("tuts4_prefill", JSON.stringify(pf)); } catch (e) { /* ignore */ }
       location.href = "index.html?prefill=1";
     }));
+    if (post && post.sd) box.appendChild(btn("🚃 車番投稿", "#2e7d32", "#fff", () => openPostDialog(train, post.sd, post.slot || 1)));
     box.appendChild(btn("キャンセル", "transparent", "#666", null));
     ov.appendChild(box);
     ov.onclick = () => ov.remove();
@@ -1496,7 +1623,7 @@
   function parkContent(stName, units, ridesIdx) {
     const memo = new Map();
     const body = units.map((u, i) => {
-      const fm = findFormationForSheet(u.rep, u.sd, ridesIdx, memo);
+      const fm = findFormationForSheet(u.rep, u.sd, ridesIdx, memo) || postFm(u.rep, u.sd, 1);
       const icon = fm && (fm.model || fm.number) ? resolveIcon(fm.model, fm.number) : ((u.rep.defaultIcons || [])[0] || FALLBACK_TRAIN_IMAGE);
       const num = fm && fm.number ? cleanNum(fm.number) : "";
       const title = num || ("運番" + (u.rep.unban || ""));
@@ -1599,6 +1726,13 @@
         if (s >= n) s = n - 1;
         if (!assigned[s]) assigned[s] = f;
       });
+      // 乗車記録が無い枠は、車番投稿があればそれを使う（優先順位: 乗車記録 ＞ 車番投稿 ＞ 所定形式）
+      for (let j = 0; j < n; j++) {
+        if (assigned[j]) continue;
+        const a = p.members[Math.min(j, p.members.length - 1)];
+        const pf = a && postFm(a.train, a.serviceDate, j + 1);
+        if (pf) assigned[j] = pf;
+      }
       return { n, assigned };
     };
 
@@ -1740,7 +1874,7 @@
         const fm = plan.assigned[j];
         const defIcons = !fm ? mviews[mi].defIcons : [];
         const icon = fm ? resolveIcon(fm.model, fm.number) : (defIcons.length ? defIcons[iconIdx(defIcons.length)] : FALLBACK_TRAIN_IMAGE);
-        views.push({ icon, defIcons, mi, num: fm && fm.number ? cleanNum(fm.number) : "" });
+        views.push({ icon, defIcons, mi, slot: j + 1, num: fm && fm.number ? cleanNum(fm.number) : "" });
       }
       // 右側は画面の下へ進むので、先頭の編成が下に来るよう逆順にする
       if (side === "right") { views.reverse(); mviews.reverse(); }
@@ -1751,13 +1885,13 @@
       el.className = "tp-train tp-" + side + (p.a.pos.atStation ? " tp-stop" : "") + (multi ? " tp-coupled" : "");
       el.innerHTML = `
         <div class="tp-badge">${esc(badges.join("+"))}</div>
-        ${views.map(v => `<div class="tp-icon" data-mi="${v.mi}"><img src="${esc(v.icon)}" ${v.defIcons.length > 1 ? `data-icons="${esc(v.defIcons.join("\n"))}"` : ""} alt="" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${FALLBACK_TRAIN_IMAGE}';"></div>`).join("")}
+        ${views.map(v => `<div class="tp-icon" data-mi="${v.mi}" data-slot="${v.slot}"><img src="${esc(v.icon)}" ${v.defIcons.length > 1 ? `data-icons="${esc(v.defIcons.join("\n"))}"` : ""} alt="" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${FALLBACK_TRAIN_IMAGE}';"></div>`).join("")}
         ${labels.map(labDiv).join("")}
         ${nums.map((n, i) => `<div class="tp-num">${esc(n)}${i < nums.length - 1 ? "+" : ""}</div>`).join("")}`;
       el.onclick = () => openDetail(p.a.train, p.members.map(m => m.train));
       // アイコンを押すと、その列車の「時刻表／乗車記録を上げる」を選べる
       el.querySelectorAll(".tp-icon[data-mi]").forEach(ic => {
-        ic.onclick = ev => { ev.stopPropagation(); const m = p.members[+ic.dataset.mi]; if (m) askIconAction(m.train, p.members.map(x => x.train), p.a.pos); };
+        ic.onclick = ev => { ev.stopPropagation(); const m = p.members[+ic.dataset.mi]; if (m) askIconAction(m.train, p.members.map(x => x.train), p.a.pos, { sd: m.serviceDate, slot: +ic.dataset.slot || 1 }); };
       });
       layer.appendChild(el);
     });
