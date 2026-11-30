@@ -2,7 +2,8 @@
  * nav.js — 共通ヘッダー管理ファイル
  * 新しいページを追加するときは NAV_LINKS だけ編集してください
  *
- * version: 1.7.0
+ * version: 1.8.0
+ * 1.8.0: メニューに「箱ダイヤ」（hakodia.html）と「ダイヤグラム」（diagraph.html）を追加
  * 1.7.0: 運営ログイン時だけ、ヘッダーに「ダイヤ管理」ボタンを追加（押すと「ダイヤ管理ページ」「JSONジェネレーター」へのリンクが出る）
  * 1.6.5: (1) メニュー（.nav-dropdown）にmax-height + overflow-y:autoを追加。
  *        ページが増えて縦に長くなった時、スマホの画面高さを超えた分がスクロール
@@ -61,6 +62,8 @@ const NAV_LINKS = [
   { href: "linemap.html",    icon: "🗺", label: "乗車路線マップ確認用" },
   { href: "formation-chart.html", icon: "🚃", label: "編成表" },
   { href: "timetable.html",  icon: "🕐", label: "時刻表" },
+  { href: "hakodia.html",    icon: "📦", label: "箱ダイヤ" },
+  { href: "diagraph.html",   icon: "📈", label: "ダイヤグラム" },
   { href: "stampbook.html",  icon: "🎫", label: "スタンプ帳" },
   { href: "contact.html",    icon: "📩", label: "お知らせ・お問い合わせ" },
   { href: "settings.html",   icon: "⚙️", label: "設定" },
