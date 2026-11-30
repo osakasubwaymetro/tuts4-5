@@ -1,4 +1,7 @@
-// trainnavi.js v1.11.3
+// trainnavi.js v1.12.0
+// 1.12.0: 音声サーバーURLの初期値を https://desktop-cts1ihv.tail6b4aa7.ts.net に（毎回入力しなくて済むように）。
+//        保存済みのURLがある（入力欄で変更した・空にした）時はそちらを優先。入力欄で変えられる挙動は今まで通り。
+// 1.11.4: パーツ間の間を 1秒 → 0.5秒（実機で1秒は長すぎたため）。ブレーキの「停車」4コールなど、他は変更なし。
 // 1.11.3: パーツ間の間を 0.35秒 → 1秒（全パーツ共通）。ブレーキの「停車/停車」を「停車」4回（4コール）に。
 //        停止位置付近の「n両/n両」の繰り返しは今まで通り。
 // 1.11.2: パーツのつなぎ目（「/」）の間を 0.06秒 → 0.35秒 に（実機で、ほぼ無間隔で続けて聞こえて違和感があったため）。
@@ -74,6 +77,7 @@
   const carOffset = () => (getCarPos() - 1) * CAR_LEN; // 判定位置を前へずらす量（m）
   const VOICE_KEY = "tuts4_navi_voice";
   const TTS_KEY = "tuts4_navi_ttsurl";
+  const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
   const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
@@ -324,7 +328,7 @@
   }
   // ---------- パーツ（1.11.0） ----------
   // フェーズごとのパーツ列。「/」の区切りに相当
-  const PART_GAP = 1.0; // パーツ間の間（秒）。前後の無音は詰めたうえで入れるので、聞こえる間はほぼこの長さ
+  const PART_GAP = 0.5; // パーツ間の間（秒）。前後の無音は詰めたうえで入れるので、聞こえる間はほぼこの長さ
   function partsFor(phase, name, cars) {
     const c = cars ? cars + "両" : "停車";
     if (phase === "depart") return name ? ["次は", name, "停車"] : null; // 次は/□/停車
@@ -421,7 +425,7 @@
   const tts = { base: "", ready: false, have: new Set(), mem: new Map(), fail: new Map(), inflight: null, busy: false, keepTimer: null, pollTimer: null, healthBusy: false, tok: 0 };
   function ttsNormUrl(v) { v = String(v || "").trim().replace(/\/+$/, ""); return /^https?:\/\/[^\s]+$/i.test(v) ? v : ""; }
   function ttsEnabled() { return !!tts.base && !nv.ttsOff; }
-  tts.base = ttsNormUrl(lsGet(TTS_KEY, ""));
+  tts.base = ttsNormUrl(lsGet(TTS_KEY, TTS_DEFAULT_URL));
   function ttsCfgStatus() {
     const e = document.getElementById("tnTtsSt"); if (!e) return;
     e.textContent = !ttsEnabled() ? "状態: 未設定（端末の音声のみ）" : tts.ready ? `状態: 音声OK（生成済み ${tts.mem.size} パーツ）` : "状態: 準備中（APIが起動するのを待っています。その間は端末の音声で案内します）";
