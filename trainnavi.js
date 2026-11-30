@@ -1,4 +1,8 @@
-// trainnavi.js v1.11.0
+// trainnavi.js v1.11.1
+// 1.11.1: 先読みを「いま居る区間から先」だけにした（途中駅から起動した時、それより前の駅名パーツは作らない）。
+//        それまでは、いまの区間から先を作り終えると、手前の区間まで一周して作っていた（起動直後は先頭の駅から全部）。
+//        開始位置は、起動時に時刻（GPSが使えれば開始ボタンを押した時のGPS）から判定した区間。GPSの補正などで手前に戻った時だけ、
+//        その分を後から足す（それまでは端末の音声で代用）。
 // 1.11.0: アナウンスの作り方を「文を丸ごと生成」から「パーツを生成して、再生時に順番につなぐ」方式に変更（suntras式・ユーザー要望）。
 //        フェーズごとの区切り（/がパーツの境目、□は駅名）: 出発後「次は/□/停車」、ブレーキ「停車/停車」、停止位置直前「n両/停車」、
 //        停止位置付近の繰り返し「n両/n両」（両数未設定の時は「停車」で代用）。
@@ -490,14 +494,19 @@
     const copy = ab.slice(0);
     return await new Promise((res, rej) => { const p = nv.audio.decodeAudioData(copy, res, rej); if (p && p.then) p.then(res, rej); });
   }
+  // 起動した位置の区間（時刻、GPSが使えればGPS）。これより前の駅のパーツは使わない（1.11.1）
+  function startFloor() {
+    try { const l = nv.ev && nv.ev.length ? locate() : null; return l && l.k != null ? Math.max(0, l.k) : 0; } catch (e) { return 0; }
+  }
   // 先に作っておくパーツ（1.11.0）。「次は」「停車」「n両」と、各駅の駅名。列車を選んだ時点で全駅ぶん。現在の区間に近い順（1.7.0）
   // 同じパーツは1つだけ（フェーズをまたいで使い回す）
   function ttsWanted() {
     const out = [], seen = new Set(), ev = nv.ev; if (!ev || !ev.length) return out;
     const cars = nv.cars, add = t => { if (t && !seen.has(t)) { seen.add(t); out.push(t); } };
-    const n = ev.length - 1, k0 = Math.min(Math.max(0, nv.curK || 0), Math.max(0, n - 1));
-    for (let q = 0; q < n; q++) {
-      const j = (k0 + q) % n; // 今の区間から先へ、最後まで行ったら手前の区間
+    const n = ev.length - 1, lo = Math.min(Math.max(0, nv.startK || 0), Math.max(0, n - 1)); // 開始位置より前の区間は作らない（1.11.1）
+    const m = n - lo, c = Math.min(Math.max(lo, nv.curK || 0), Math.max(lo, n - 1));
+    for (let q = 0; q < m; q++) {
+      const j = lo + ((c - lo + q) % m); // 今の区間から先へ。最後まで行ったら、開始位置の区間まで戻る（その手前は作らない）
       ["depart", "brake", "pfend", "mid"].forEach(ph => (partsFor(ph, ev[j + 1].name, cars) || []).forEach(add));
     }
     return out;
@@ -851,7 +860,9 @@
 
     // 音声
     const k = loc ? loc.k : -1;
-    nv.curK = loc ? loc.k : 0; ttsTouch();
+    nv.curK = loc ? loc.k : 0;
+    if (loc && loc.k < (nv.startK || 0)) nv.startK = loc.k; // 手前に戻った（GPSの補正など）時は、その分も作る
+    ttsTouch();
     const once = key => { if (nv.spoken.has(key)) return false; nv.spoken.add(key); return true; };
     const cars = nv.cars;
     if (phase === "depart" && nextName) { if (once("depart:" + k)) say(partsFor("depart", nextName, cars)); }
@@ -996,6 +1007,7 @@
     document.getElementById("tnLoadSub").textContent = "";
     document.getElementById("tnLoadBar").style.width = "0%";
     nv.preloadAbort = false;
+    nv.startK = startFloor(); // 開始ボタンを押した時の位置（GPSが使えればGPS）で、先読みの範囲を決め直す（1.11.1）
     ttsPreloadAll((done, total, failed) => {
       const s = document.getElementById("tnStart"); if (!s || !s.classList.contains("show")) return;
       document.getElementById("tnLoadBar").style.width = (total ? Math.round(done / total * 100) : 100) + "%";
@@ -1037,7 +1049,7 @@
     clearInterval(nv.flashTimer); nv.flashTimer = setInterval(() => { nv.flash = !nv.flash; const o = document.getElementById("tnOverlay"); if (o) o.classList.toggle("flash", nv.flash && (o.classList.contains("brake") || o.classList.contains("platform"))); if (nv.pipOn) { if (nv.view && nv.view.mode.startsWith("brake")) nv.view.mode = nv.flash ? "brakeB" : "brakeA"; drawPip(); } }, 500);
     document.getElementById("tnOverlay").classList.add("show");
     unlockAudio();
-    nv.curK = 0; ttsStart(); renderBtns();
+    nv.curK = 0; nv.startK = startFloor(); ttsStart(); renderBtns();
     clearInterval(nv.timer); nv.timer = null;
     showStart();
     try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then(l => { nv.wake = l; }).catch(() => {}); } catch (e) {}
