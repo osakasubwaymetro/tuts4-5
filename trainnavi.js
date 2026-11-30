@@ -1,4 +1,10 @@
-// trainnavi.js v1.10.1
+// trainnavi.js v1.11.0
+// 1.11.0: アナウンスの作り方を「文を丸ごと生成」から「パーツを生成して、再生時に順番につなぐ」方式に変更（suntras式・ユーザー要望）。
+//        フェーズごとの区切り（/がパーツの境目、□は駅名）: 出発後「次は/□/停車」、ブレーキ「停車/停車」、停止位置直前「n両/停車」、
+//        停止位置付近の繰り返し「n両/n両」（両数未設定の時は「停車」で代用）。
+//        同じパーツ（「次は」「停車」「n両」・駅名）は1回だけ生成して全フェーズで使い回す（生成・キャッシュ・デコードもパーツ単位）。
+//        先読み・開始画面の読み込みもパーツ単位。再生はAudioContextの時刻で隙間なく予約するので、バックグラウンドでも途切れにくい。
+//        パーツ前後の無音は自動で詰める。パーツが1つでも用意できない時だけ、従来どおり端末の音声で文全体を読む。
 // 1.10.1: 1.10.0 で小窓に入れなくなった不具合の修正（InvalidStateError: video element is not ready / play: AbortError）。
 //        原因: 小窓ボタンを押した時に、動画の srcObject を音声トラック付きに差し替えていた → 動画が読み込み直しになって準備が崩れた。
 //        修正: 音声トラックは「動画を準備する時（ナビ開始時）」に、最初から入れておく。小窓ボタンでは srcObject を一切触らず、
@@ -278,7 +284,7 @@
     } catch (e) {}
     try { if (window.speechSynthesis) { speechSynthesis.getVoices(); const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}
   }
-  function stopAudioSrc() { try { if (nv.curSrc) { nv.curSrc.onended = null; nv.curSrc.stop(); } } catch (e) {} nv.curSrc = null; }
+  function stopAudioSrc() { (nv.curSrcs || (nv.curSrc ? [nv.curSrc] : [])).forEach(x => { try { x.onended = null; x.stop(); } catch (e) {} }); nv.curSrcs = null; nv.curSrc = null; }
   function cancelSpeech() { stopAudioSrc(); try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {} }
   // 小窓中は、合成音声を小窓の動画の音声トラックに流す（バックグラウンドでも止められない）（1.10.0）
   function pipAudioTarget() {
@@ -308,15 +314,46 @@
       ["play", "pause"].forEach(a => { try { navigator.mediaSession.setActionHandler(a, () => { if (nv.pipVideo && nv.pipOn) nv.pipVideo.play().catch(() => {}); }); } catch (e) {} });
     } catch (e) {}
   }
-  function playBuf(buf, text) {
+  // ---------- パーツ（1.11.0） ----------
+  // フェーズごとのパーツ列。「/」の区切りに相当
+  const PART_GAP = 0.06; // パーツ間の間（秒）。前後の無音は詰めたうえで入れる
+  function partsFor(phase, name, cars) {
+    const c = cars ? cars + "両" : "停車";
+    if (phase === "depart") return name ? ["次は", name, "停車"] : null; // 次は/□/停車
+    if (phase === "brake") return ["停車", "停車"];                       // 停車/停車
+    if (phase === "pfend") return [c, "停車"];                            // n両/停車
+    if (phase === "mid") return [c, c];                                   // n両/n両
+    return null;
+  }
+  const partsText = parts => parts.join("、") + "。"; // 端末の音声に切り替える時の読み
+  const trimMemo = new WeakMap();
+  function trimInfo(buf) { // 前後の無音を詰めた再生範囲（秒）
+    let r = trimMemo.get(buf); if (r) return r;
+    r = { off: 0, dur: buf.duration };
+    try {
+      const d = buf.getChannelData(0), sr = buf.sampleRate, th = 0.015;
+      let i0 = 0, i1 = d.length - 1;
+      while (i0 < d.length && Math.abs(d[i0]) < th) i0++;
+      while (i1 > i0 && Math.abs(d[i1]) < th) i1--;
+      if (i1 > i0) { const m = Math.round(sr * 0.015); i0 = Math.max(0, i0 - m); i1 = Math.min(d.length - 1, i1 + m); r = { off: i0 / sr, dur: (i1 - i0 + 1) / sr }; }
+    } catch (e) {}
+    trimMemo.set(buf, r); return r;
+  }
+  // デコード済みのパーツを、AudioContext の時刻で隙間なく予約して鳴らす
+  function playParts(bufs, parts) {
     try {
       cancelSpeech();
-      const src = nv.audio.createBufferSource(); src.buffer = buf; src.connect(pipAudioTarget());
-      nv.speaking = true; nv.spokenAnything = true; nv.lastSaid = text + "（合成）";
-      src.onended = () => { if (nv.curSrc === src) { nv.curSrc = null; nv.speaking = false; } };
-      nv.curSrc = src; src.start(0);
+      const ctx = nv.audio, list = []; let t = ctx.currentTime + 0.03;
+      bufs.forEach(buf => {
+        const tr = trimInfo(buf), src = ctx.createBufferSource(); src.buffer = buf; src.connect(pipAudioTarget());
+        src.start(t, tr.off, tr.dur); t += tr.dur + PART_GAP; list.push(src);
+      });
+      const last = list[list.length - 1];
+      nv.speaking = true; nv.spokenAnything = true; nv.lastSaid = parts.join("/") + "（合成）";
+      last.onended = () => { if (nv.curSrcs === list) { nv.curSrcs = null; nv.curSrc = null; nv.speaking = false; } };
+      nv.curSrcs = list; nv.curSrc = last;
       return true;
-    } catch (e) { nv.curSrc = null; nv.speaking = false; return false; }
+    } catch (e) { nv.curSrcs = null; nv.curSrc = null; nv.speaking = false; return false; }
   }
   function sayDefault(text) {
     if (!window.speechSynthesis) { nv.speaking = false; return; }
@@ -331,33 +368,40 @@
     } catch (e) { nv.speaking = false; }
   }
   // 背景などで、すぐ鳴らせない時の再生（1.7.0）: AudioContext を起こし、デコード済みが無ければキャッシュから読んで、合成音声で鳴らす。無理な時だけ端末の音声
-  async function saySynthSlow(text) {
+  async function saySynthSlow(parts) {
     const my = nv.sayTok = (nv.sayTok || 0) + 1;
     nv.speaking = true; // 待っている間に次の注意喚起が重なって鳴らないように
     let ok = false;
     try {
       if (nv.audio.state !== "running") { try { await Promise.race([nv.audio.resume(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} }
-      let buf = tts.mem.get(text);
-      if (!buf) {
-        const ab = await ttsCacheGet(text);
-        if (ab) { try { buf = await ttsDecode(ab); tts.mem.set(text, buf); } catch (e) { buf = null; } }
+      const bufs = [];
+      for (const t of parts) {
+        let buf = tts.mem.get(t);
+        if (!buf) {
+          const ab = await ttsCacheGet(t);
+          if (ab) { try { buf = await ttsDecode(ab); tts.mem.set(t, buf); } catch (e) { buf = null; } }
+        }
+        if (!buf) { bufs.length = 0; break; }
+        bufs.push(buf);
       }
       if (nv.sayTok !== my) return; // もっと新しい再生が始まった
-      if (buf && nv.audio.state === "running") ok = playBuf(buf, text);
+      if (bufs.length === parts.length && nv.audio.state === "running") ok = playParts(bufs, parts);
     } catch (e) { /* 端末の音声へ */ }
     if (nv.sayTok !== my) return;
-    if (!ok) { ttsPump(); sayDefault(text); }
+    if (!ok) { ttsPump(); sayDefault(partsText(parts)); }
   }
-  function say(text) {
+  function say(parts) {
     if (!nv.voiceOn) return;
-    // 合成音声API: デコード済みがあればすぐ再生。無い・AudioContext が止まっている時は saySynthSlow（キャッシュから再生を試みる）
+    if (!Array.isArray(parts)) parts = [String(parts)];
+    if (!parts.length) return;
+    // 合成音声API: パーツが全部デコード済みならすぐ再生。足りない・AudioContext が止まっている時は saySynthSlow（キャッシュから読んで再生を試みる）
     if (ttsEnabled() && nv.audio) {
-      const buf = tts.mem.get(text);
-      if (buf && nv.audio.state === "running" && playBuf(buf, text)) { nv.sayTok = (nv.sayTok || 0) + 1; return; }
-      saySynthSlow(text);
+      const bufs = parts.map(t => tts.mem.get(t));
+      if (bufs.every(Boolean) && nv.audio.state === "running" && playParts(bufs, parts)) { nv.sayTok = (nv.sayTok || 0) + 1; return; }
+      saySynthSlow(parts);
       return;
     }
-    sayDefault(text);
+    sayDefault(partsText(parts));
   }
 
   // ---------- 合成音声API（ベースURLが設定されている時だけ有効） ----------
@@ -372,7 +416,7 @@
   tts.base = ttsNormUrl(lsGet(TTS_KEY, ""));
   function ttsCfgStatus() {
     const e = document.getElementById("tnTtsSt"); if (!e) return;
-    e.textContent = !ttsEnabled() ? "状態: 未設定（端末の音声のみ）" : tts.ready ? `状態: 音声OK（生成済み ${tts.mem.size} 文）` : "状態: 準備中（APIが起動するのを待っています。その間は端末の音声で案内します）";
+    e.textContent = !ttsEnabled() ? "状態: 未設定（端末の音声のみ）" : tts.ready ? `状態: 音声OK（生成済み ${tts.mem.size} パーツ）` : "状態: 準備中（APIが起動するのを待っています。その間は端末の音声で案内します）";
   }
   function ttsSetBase(u) {
     tts.base = u; lsSet(TTS_KEY, u);
@@ -446,17 +490,15 @@
     const copy = ab.slice(0);
     return await new Promise((res, rej) => { const p = nv.audio.decodeAudioData(copy, res, rej); if (p && p.then) p.then(res, rej); });
   }
-  // 先に作っておく文（区間ごとに「次は、○○、停車。」＋停車前の固定文）。列車を選んだ時点で、全駅ぶん。現在の区間に近い順（1.7.0）
+  // 先に作っておくパーツ（1.11.0）。「次は」「停車」「n両」と、各駅の駅名。列車を選んだ時点で全駅ぶん。現在の区間に近い順（1.7.0）
+  // 同じパーツは1つだけ（フェーズをまたいで使い回す）
   function ttsWanted() {
     const out = [], seen = new Set(), ev = nv.ev; if (!ev || !ev.length) return out;
     const cars = nv.cars, add = t => { if (t && !seen.has(t)) { seen.add(t); out.push(t); } };
     const n = ev.length - 1, k0 = Math.min(Math.max(0, nv.curK || 0), Math.max(0, n - 1));
     for (let q = 0; q < n; q++) {
       const j = (k0 + q) % n; // 今の区間から先へ、最後まで行ったら手前の区間
-      add(`次は、${ev[j + 1].name}、停車。`);
-      add("停車、停車、停車。");
-      add(cars ? `${cars}両、停車。${cars}両、停車。` : "停車。停車。");
-      add(cars ? `${cars}両、${cars}両。` : "停車、停車。");
+      ["depart", "brake", "pfend", "mid"].forEach(ph => (partsFor(ph, ev[j + 1].name, cars) || []).forEach(add));
     }
     return out;
   }
@@ -812,13 +854,13 @@
     nv.curK = loc ? loc.k : 0; ttsTouch();
     const once = key => { if (nv.spoken.has(key)) return false; nv.spoken.add(key); return true; };
     const cars = nv.cars;
-    if (phase === "depart" && nextName) { if (once("depart:" + k)) say(`次は、${nextName}、停車。`); }
-    else if (phase === "brake") { if (once("brake:" + k)) say("停車、停車、停車。"); }
-    else if (phase === "pfend") { if (once("pfend:" + k)) say(cars ? `${cars}両、停車。${cars}両、停車。` : "停車。停車。"); }
+    if (phase === "depart" && nextName) { if (once("depart:" + k)) say(partsFor("depart", nextName, cars)); }
+    else if (phase === "brake") { if (once("brake:" + k)) say(partsFor("brake", nextName, cars)); }
+    else if (phase === "pfend") { if (once("pfend:" + k)) say(partsFor("pfend", nextName, cars)); }
     else if (phase === "mid") {
       // 停まるまで繰り返す（前の発声が終わってから）
       const now = Date.now();
-      if (!nv.speaking && now - (nv.lastMid || 0) > 2500) { nv.lastMid = now; say(cars ? `${cars}両、${cars}両。` : "停車、停車。"); }
+      if (!nv.speaking && now - (nv.lastMid || 0) > 2500) { nv.lastMid = now; say(partsFor("mid", nextName, cars)); }
     } else if (phase === "stopped" || phase === "end") {
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
     }
@@ -957,7 +999,7 @@
     ttsPreloadAll((done, total, failed) => {
       const s = document.getElementById("tnStart"); if (!s || !s.classList.contains("show")) return;
       document.getElementById("tnLoadBar").style.width = (total ? Math.round(done / total * 100) : 100) + "%";
-      document.getElementById("tnLoadSub").textContent = `${done} / ${total} 文` + (failed ? `（失敗 ${failed}）` : "") + (!tts.ready ? "\nサーバーが起きるのを待っています…" : "");
+      document.getElementById("tnLoadSub").textContent = `${done} / ${total} パーツ` + (failed ? `（失敗 ${failed}）` : "") + (!tts.ready ? "\nサーバーが起きるのを待っています…" : "");
     }).then(res => {
       if (!nv.stops || !nv.setup) return; // 閉じた／もう開始した
       if (res && res.notReady) {
