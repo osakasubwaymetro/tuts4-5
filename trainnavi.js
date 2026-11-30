@@ -1,4 +1,8 @@
-// trainnavi.js v1.10.0
+// trainnavi.js v1.10.1
+// 1.10.1: 1.10.0 で小窓に入れなくなった不具合の修正（InvalidStateError: video element is not ready / play: AbortError）。
+//        原因: 小窓ボタンを押した時に、動画の srcObject を音声トラック付きに差し替えていた → 動画が読み込み直しになって準備が崩れた。
+//        修正: 音声トラックは「動画を準備する時（ナビ開始時）」に、最初から入れておく。小窓ボタンでは srcObject を一切触らず、
+//        ミュートを外すだけ（再生は止まっている時だけ呼ぶ）。小窓の動画の準備ができていなければ、小窓に入る前に少し待つ。
 // 1.10.0: 小窓（PiP）でホームに戻る・他アプリに切り替えると無音になる問題の対策（実機報告）。原因は、音を出していた AudioContext と
 //        端末の音声が、Safariがバックグラウンドに行くとiOSに止められること（小窓の動画は無音だったので、音の保護になっていなかった）。
 //        対策: 合成音声を MediaStreamDestination 経由で小窓の動画の音声トラックに流し、小窓の動画の音として鳴らす（動画は小窓中は
@@ -282,22 +286,19 @@
     if (nv.pipOn && nv.pipDest && vd && !vd.muted && !vd.paused) return nv.pipDest;
     return nv.audio.destination;
   }
-  function ensurePipAudio() {
+  // 音声の出口（MediaStreamDestination）を用意して、動画に入れる音声トラックを返す。AudioContext が無ければここで作る（鳴らすのは最初のタップ後）
+  function pipAudioTrack() {
     try {
-      const vd = nv.pipVideo; if (!vd || !nv.audio || !nv.audio.createMediaStreamDestination) return false;
+      if (!nv.audio) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) nv.audio = new AC(); }
+      if (!nv.audio || !nv.audio.createMediaStreamDestination) return null;
       if (!nv.pipDest) {
         nv.pipDest = nv.audio.createMediaStreamDestination();
         const osc = nv.audio.createOscillator(), g = nv.audio.createGain(); // ほぼ無音を流し続けて、音声トラックを止めさせない
         g.gain.value = 0.0005; osc.frequency.value = 40; osc.connect(g); g.connect(nv.pipDest); osc.start(0);
         nv.pipKeep = osc;
       }
-      const ms = vd.srcObject, at = nv.pipDest.stream.getAudioTracks()[0];
-      if (ms && at && !ms.getAudioTracks().length) {
-        const ns = new MediaStream([...ms.getVideoTracks(), at]);
-        vd.srcObject = ns;
-      }
-      return true;
-    } catch (e) { nv.pipErr = "audio: " + (e && e.message); return false; }
+      return nv.pipDest.stream.getAudioTracks()[0] || null;
+    } catch (e) { nv.pipErr = "audio: " + (e && e.message); return null; }
   }
   function pipMediaSession() {
     try {
@@ -888,9 +889,12 @@
     }
     const vd = nv.pipVideo;
     if (!vd.srcObject) {
-      try { vd.srcObject = nv.pipCanvas.captureStream(5); } catch (e) { nv.pipErr = "captureStream: " + (e && e.message); return; }
+      try {
+        const cs = nv.pipCanvas.captureStream(5), at = pipAudioTrack();
+        if (at) cs.addTrack(at); // 音声トラックは最初から入れておく（あとから差し替えない）（1.10.1）
+        vd.srcObject = cs;
+      } catch (e) { nv.pipErr = "captureStream: " + (e && e.message); return; }
     }
-    ensurePipAudio();
     drawPip();
     const pr = vd.play(); if (pr && pr.catch) pr.catch(e => { nv.pipErr = "play: " + (e && e.name); });
   }
@@ -904,10 +908,9 @@
       alert("小窓にできませんでした。\n" + why + (nv.pipErr ? "\n（" + nv.pipErr + "）" : "") + "\nSafariで開いているか、iOSを最新にしているか確認してな。");
     };
     if (!vd) return fail("準備ができていません");
-    ensurePipAudio();
-    vd.muted = false; vd.defaultMuted = false; vd.volume = 1; // 小窓の動画の音として合成音声を流す（1.10.0）
-    try { const pp = vd.play(); if (pp && pp.catch) pp.catch(() => {}); } catch (e) {}
-    pipMediaSession();
+    // 動画には触らない（srcObject の差し替え・play() の呼び直しは、準備を崩して小窓に入れなくなる）。ミュートを外すだけ（1.10.1）
+    // 小窓の要求を出した「後」に（同じタップの中で）ミュートを外す。先に外すと準備が崩れる端末があるため
+    const unmuteAfter = () => { try { vd.muted = false; vd.defaultMuted = false; vd.volume = 1; if (vd.paused) { const pp = vd.play(); if (pp && pp.catch) pp.catch(() => {}); } } catch (e) {} pipMediaSession(); };
     nv.pipOn = true; drawPip();
     clearInterval(nv.pipTimer); nv.pipTimer = setInterval(() => { if (nv.stops) tick(); }, 1000);
     const done = () => { btn.textContent = "📺 小窓 ON"; };
@@ -915,11 +918,13 @@
       // iPhoneのSafariは、独自の方式（webkitSetPresentationMode）を先に試す
       if (vd.webkitSupportsPresentationMode && vd.webkitSupportsPresentationMode("picture-in-picture")) {
         vd.webkitSetPresentationMode("picture-in-picture");
+        unmuteAfter();
         setTimeout(() => { if (vd.webkitPresentationMode === "picture-in-picture") done(); else fail("webkitPresentationMode=" + vd.webkitPresentationMode); }, 700);
         return;
       }
       if (document.pictureInPictureEnabled && vd.requestPictureInPicture) {
-        vd.requestPictureInPicture().then(done).catch(e => fail((e && e.name) + ": " + (e && e.message)));
+        const rq = vd.requestPictureInPicture(); unmuteAfter();
+        rq.then(done).catch(e => fail((e && e.name) + ": " + (e && e.message)));
         return;
       }
       fail("このブラウザは小窓に対応していません（pictureInPictureEnabled=" + document.pictureInPictureEnabled + "）");
