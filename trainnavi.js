@@ -1,4 +1,5 @@
-// trainnavi.js v1.12.0
+// trainnavi.js v1.12.1
+// 1.12.1: 停止位置直前の「n両/停車」を2サイクル（n両/停車/n両/停車）に。パーツ間の間（PART_GAP）はサイクル間も同じ。パーツは使い回しなので先読みへの影響なし。
 // 1.12.0: 音声サーバーURLの初期値を https://desktop-cts1ihv.tail6b4aa7.ts.net に（毎回入力しなくて済むように）。
 //        保存済みのURLがある（入力欄で変更した・空にした）時はそちらを優先。入力欄で変えられる挙動は今まで通り。
 // 1.11.4: パーツ間の間を 1秒 → 0.5秒（実機で1秒は長すぎたため）。ブレーキの「停車」4コールなど、他は変更なし。
@@ -333,7 +334,7 @@
     const c = cars ? cars + "両" : "停車";
     if (phase === "depart") return name ? ["次は", name, "停車"] : null; // 次は/□/停車
     if (phase === "brake") return ["停車", "停車", "停車", "停車"];       // 停車/停車/停車/停車（4コール）
-    if (phase === "pfend") return [c, "停車"];                            // n両/停車
+    if (phase === "pfend") return [c, "停車", c, "停車"];                // n両/停車 ×2サイクル
     if (phase === "mid") return [c, c];                                   // n両/n両
     return null;
   }
