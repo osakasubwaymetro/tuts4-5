@@ -1,3 +1,7 @@
+// trainpos.js v1.42.0
+// 1.42.0: 車番投稿ダイアログの選び方を、index.htmlの乗車投稿と同じ方式に変更。形式（アイコン付き一覧）→その形式の全編成を「アイコン＋編成番号」の
+//        一覧で出してタップで選ぶ（見出し行でのグループ絞り込み付き）。プルダウンは廃止。「🔍 車両検索」で車番を入れると、numberタブの各号車列
+//        （1〜16号車）から、表示中の路線の形式に限って該当編成を一覧し、タップで選ぶ。投稿先GASと送るキー（運行日・ダイヤID・運番・編成位置など）は1.41.0のまま。
 // trainpos.js v1.41.0
 // 1.41.0: 車番投稿に対応。編成（アイコン）をタップして出るシートに「車番投稿」ボタンを追加。形式（表示中の路線で絞る）→車番（numberタブ）を選んで、
 //        車番投稿のGAS（スプレッドシート「tuts4-車番投稿」）に投稿できる（乗らなくても編成を付けられる）。
@@ -718,6 +722,27 @@
     if (!x || (!x.model && !x.number)) return null;
     return { model: x.model, number: x.number, pos, count: 0, fromPost: true };
   }
+  // 車番投稿ダイアログ（1.42.0）: index.html の乗車投稿と同じ選び方（形式→編成のアイコン一覧／🔍車両検索）
+  const POST_CSS = `#tpPostDlg .csr{background:#fff;border:1.5px solid #E3E8F0;border-radius:10px;padding:8px 10px;margin-bottom:8px;cursor:pointer}
+#tpPostDlg .csr:active{border-color:#004C97;background:#EEF4FF}
+#tpPostDlg .csr.sel{border-color:#1e6fd9;background:#EAF2FF;box-shadow:0 0 0 2px #1e6fd933}
+#tpPostDlg .csr-main{display:flex;align-items:center;gap:12px}
+#tpPostDlg .csr-icon{width:56px;height:56px;object-fit:contain;border-radius:8px;background:#f7f7f7;flex-shrink:0}
+#tpPostDlg .csr-info{flex:1;min-width:0}
+#tpPostDlg .csr-header{display:flex;justify-content:space-between;font-size:14px;color:#333;font-weight:700;margin-bottom:2px}
+#tpPostDlg .csr-note{display:inline-block;background:#eee;color:#555;font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px;margin:2px 4px 2px 0}
+#tpPostDlg .csr-cars{display:flex;flex-wrap:wrap;gap:5px;margin-top:3px}
+#tpPostDlg .csr-car{background:#f2f2f2;color:#444;border-radius:6px;padding:2px 7px;font-size:12px}
+#tpPostDlg .csr-car.hl{background:#FFF3CD;color:#7a5b00;font-weight:700}
+#tpPostDlg .pd-btn{display:block;width:100%;padding:10px;border:1.5px solid #ccc;border-radius:8px;font-size:15px;background:#fafafa;box-sizing:border-box;margin:0 0 8px;color:#222}
+#tpPostDlg input,#tpPostDlg select{font-size:16px}`;
+  const groupHeaderLabel = raw => { const m = String(raw || "").trim().match(/^\*+(.+?)\*+$/); return m ? m[1].trim() : null; };
+  const formationLabel = n => { n = cleanNum(n); return !n ? "" : (/編成/.test(n) || /F$/i.test(n) ? n : n + "編成"); };
+  function carNumbersOf(r) {
+    const ks = Object.keys(r).filter(k => /号車$/.test(k)).sort((x, y) => (parseInt(x, 10) || 0) - (parseInt(y, 10) || 0));
+    const v = ks.map(k => String(r[k] || "").trim()).filter(Boolean);
+    return v.length ? v : [cleanNum(r["車番"])];
+  }
   function openPostDialog(train, serviceDate, pos) {
     const old = document.getElementById("tpPostDlg"); if (old) old.remove();
     const route = train.srcRoute || (st.ctx && st.ctx.routeVal) || "";
@@ -726,54 +751,116 @@
     ov.id = "tpPostDlg";
     ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10002;display:flex;align-items:center;justify-content:center;padding:16px;";
     const box = document.createElement("div");
-    box.style.cssText = "background:#fff;color:#222;width:min(420px,100%);border-radius:14px;padding:16px;box-shadow:0 6px 24px rgba(0,0,0,.3);max-height:90vh;overflow:auto;";
-    const sel = "width:100%;padding:10px;border:1.5px solid #ccc;border-radius:8px;font-size:16px;background:#fafafa;box-sizing:border-box;margin:4px 0 12px;";
-    box.innerHTML = `<div style="font-weight:700;font-size:16px;margin-bottom:4px;">🚃 車番投稿</div>
-      <div style="font-size:12px;color:#666;margin-bottom:12px;">${esc(route)} 運番${esc(train.unban || "")}（${esc(dk)}）・${pos}番目の編成${train.trainNumber ? "・" + esc(train.trainNumber) : ""}</div>
-      <label style="font-size:12px;font-weight:700;color:#555;">車両形式</label><select id="tpPostModel" style="${sel}"></select>
-      <label style="font-size:12px;font-weight:700;color:#555;">車番</label><select id="tpPostNum" style="${sel}"></select>
-      <div id="tpPostMsg" style="font-size:12px;min-height:16px;margin-bottom:8px;color:#666;"></div>
-      <button type="button" id="tpPostGo" style="display:block;width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;font-weight:700;background:#1e6fd9;color:#fff;">投稿する</button>
+    box.style.cssText = "background:#fff;color:#222;width:min(440px,100%);border-radius:14px;padding:16px;box-shadow:0 6px 24px rgba(0,0,0,.3);max-height:90vh;display:flex;flex-direction:column;";
+    box.innerHTML = `<style>${POST_CSS}</style><div style="font-weight:700;font-size:16px;margin-bottom:4px;">🚃 車番投稿</div>
+      <div style="font-size:12px;color:#666;margin-bottom:8px;">${esc(route)} 運番${esc(train.unban || "")}（${esc(dk)}）・${pos}番目の編成${train.trainNumber ? "・" + esc(train.trainNumber) : ""}</div>
+      <div id="tpPostSel" style="font-size:13px;font-weight:700;color:#1e6fd9;min-height:18px;margin-bottom:6px;"></div>
+      <div id="tpPostBody" style="flex:1;overflow:auto;min-height:120px;-webkit-overflow-scrolling:touch;"></div>
+      <div id="tpPostMsg" style="font-size:12px;min-height:16px;margin:6px 0;color:#666;"></div>
+      <button type="button" id="tpPostGo" disabled style="display:block;width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;font-weight:700;background:#1e6fd9;color:#fff;opacity:.5;">投稿する</button>
       <button type="button" id="tpPostCancel" style="display:block;width:100%;margin-top:8px;padding:11px;border:0;border-radius:10px;font-size:15px;background:transparent;color:#666;">キャンセル</button>`;
     ov.appendChild(box); document.body.appendChild(ov);
     ov.onclick = e => { if (e.target === ov) ov.remove(); };
     box.querySelector("#tpPostCancel").onclick = () => ov.remove();
-    const msg = box.querySelector("#tpPostMsg"), selM = box.querySelector("#tpPostModel"), selN = box.querySelector("#tpPostNum"), go = box.querySelector("#tpPostGo");
-    const cur = postFm(train, serviceDate, pos);
-    const fill = async () => {
+    const msg = box.querySelector("#tpPostMsg"), body = box.querySelector("#tpPostBody"), go = box.querySelector("#tpPostGo"), selLbl = box.querySelector("#tpPostSel");
+    let chosen = null; // {model, number}
+    const setChosen = (model, number) => {
+      chosen = { model, number };
+      selLbl.textContent = `選択中: ${model} ${formationLabel(number)}`;
+      go.disabled = false; go.style.opacity = "1";
+    };
+    const imgOf = r => {
+      const own = toDisplayableImageUrl(r["画像URL"]); if (own) return own;
+      return resolveIcon(String(r["車両形式"] || "").trim(), "");
+    };
+    const imgTag = u => `<img class="csr-icon" src="${esc(u)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${FALLBACK_TRAIN_IMAGE}';">`;
+    const notes = r => String(r["備考"] || "").split(",").map(x => x.trim()).filter(Boolean).map(x => `<span class="csr-note">${esc(x)}</span>`).join("");
+    let models = [], numbers = [], listModels = [];
+    const inRoute = r => listModels.includes(String(r["車両形式"] || "").trim());
+    const showModels = () => {
+      body.innerHTML = `<button type="button" class="pd-btn" id="tpPostSearch">🔍 車両検索（車番から探す）</button>` +
+        listModels.map((m, i) => {
+          const row = models.find(r => String(r["車両形式"] || "").trim() === m && toDisplayableImageUrl(r["画像URL"])) || { 車両形式: m };
+          return `<div class="csr" data-i="${i}"><div class="csr-main">${imgTag(imgOf(row))}<div class="csr-info"><div class="csr-header"><span>${esc(m)}</span></div></div></div></div>`;
+        }).join("");
+      body.querySelector("#tpPostSearch").onclick = showSearch;
+      body.querySelectorAll(".csr").forEach(el => { el.onclick = () => showFormations(listModels[+el.dataset.i]); });
+    };
+    const cardHtml = (r, hl) => {
+      const cars = hl != null ? `<div class="csr-cars">${carNumbersOf(r).map(c => `<span class="csr-car${hl && c.includes(hl) ? " hl" : ""}">${esc(c)}</span>`).join("")}</div>` : "";
+      const since = new Date(String(r["入場いつから"] || "").replace(/\//g, "-"));
+      const before = !isNaN(since) && since > serviceDate ? `<span class="csr-note">入場前</span>` : "";
+      return `<div class="csr-main">${imgTag(imgOf(r))}<div class="csr-info"><div class="csr-header"><span>${hl != null ? esc(String(r["車両形式"] || "").trim()) + "　" : ""}${esc(formationLabel(r["車番"]))}</span></div>${before}${notes(r)}${cars}</div></div>`;
+    };
+    const bindCards = (area, rows) => area.querySelectorAll(".csr").forEach((el, i) => {
+      el.onclick = () => {
+        const r = rows[i];
+        body.querySelectorAll(".csr.sel").forEach(x => x.classList.remove("sel")); el.classList.add("sel");
+        setChosen(String(r["車両形式"] || "").trim(), cleanNum(r["車番"]));
+      };
+    });
+    const markSel = (area, rows) => { if (!chosen) return; rows.forEach((r, i) => { if (String(r["車両形式"] || "").trim() === chosen.model && cleanNum(r["車番"]) === chosen.number) { const el = area.querySelectorAll(".csr")[i]; if (el) el.classList.add("sel"); } }); };
+    const showFormations = model => {
+      // 見出し行（****7連**** など）で区切ってグループ化。見出し行自体は編成ではない
+      const groups = []; let cur = { label: null, rows: [] };
+      numbers.filter(r => String(r["車両形式"] || "").trim() === model).forEach(r => {
+        const h = groupHeaderLabel(r["車番"]);
+        if (h !== null) { if (cur.rows.length) groups.push(cur); cur = { label: h, rows: [] }; }
+        else if (cleanNum(r["車番"])) cur.rows.push(r);
+      });
+      if (cur.rows.length) groups.push(cur);
+      const named = groups.filter(g => g.label), all = groups.flatMap(g => g.rows);
+      body.innerHTML = `<button type="button" class="pd-btn" id="tpPostBack">← 形式を選び直す（${esc(model)}）</button>
+        <button type="button" class="pd-btn" id="tpPostSearch">🔍 車両検索（車番から探す）</button>
+        ${named.length ? `<select id="tpPostGrp" class="pd-btn"><option value="">すべて表示</option>${named.map((g, i) => `<option value="${i}">${esc(g.label)}</option>`).join("")}</select>` : ""}
+        <div id="tpPostArea"></div>`;
+      body.querySelector("#tpPostBack").onclick = showModels;
+      body.querySelector("#tpPostSearch").onclick = showSearch;
+      const area = body.querySelector("#tpPostArea");
+      const render = gi => {
+        const rows = gi === "" || gi == null ? all : named[+gi].rows;
+        area.innerHTML = rows.length ? rows.map(r => `<div class="csr">${cardHtml(r, null)}</div>`).join("") : `<p style="color:#888;font-size:13px;">該当する編成がありません</p>`;
+        bindCards(area, rows); markSel(area, rows);
+      };
+      const g = body.querySelector("#tpPostGrp"); if (g) g.onchange = () => { render(g.value); body.scrollTop = 0; };
+      render("");
+    };
+    const showSearch = () => {
+      body.innerHTML = `<button type="button" class="pd-btn" id="tpPostBack">← 形式から選ぶ</button>
+        <div style="display:flex;gap:6px;margin-bottom:8px;"><input id="tpPostQ" type="text" inputmode="numeric" placeholder="車番（例: 1234）" style="flex:1;min-width:0;padding:10px;border:1.5px solid #ccc;border-radius:8px;box-sizing:border-box;"><button type="button" id="tpPostQGo" style="padding:0 14px;border:0;border-radius:8px;background:#1e6fd9;color:#fff;font-size:15px;font-weight:700;">検索</button></div>
+        <div id="tpPostArea"></div>`;
+      body.querySelector("#tpPostBack").onclick = showModels;
+      const area = body.querySelector("#tpPostArea"), q = body.querySelector("#tpPostQ");
+      const run = () => {
+        const v = q.value.trim();
+        if (!v) { area.innerHTML = `<p style="color:#888;font-size:13px;">車番を入力してください</p>`; return; }
+        const rows = numbers.filter(r => groupHeaderLabel(r["車番"]) === null && inRoute(r) && carNumbersOf(r).some(c => c.includes(v)));
+        area.innerHTML = rows.length ? rows.map(r => `<div class="csr">${cardHtml(r, v)}</div>`).join("") : `<p style="color:#888;font-size:13px;">この路線の形式に、該当する車番が見つかりません</p>`;
+        bindCards(area, rows); markSel(area, rows);
+      };
+      body.querySelector("#tpPostQGo").onclick = run;
+      q.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); run(); } };
+      setTimeout(() => q.focus(), 50);
+    };
+    const cur0 = postFm(train, serviceDate, pos);
+    (async () => {
       msg.textContent = "車両マスタを読み込み中…";
       try { if (!st.modelRows || !st.numberRows) await loadMasters(); } catch (e) { /* 下で判定 */ }
-      const models = st.modelRows || [], numbers = st.numberRows || [];
-      if (!models.length && !numbers.length) { msg.style.color = "#c62828"; msg.textContent = "車両マスタを読み込めませんでした"; go.disabled = true; return; }
+      models = st.modelRows || []; numbers = st.numberRows || [];
+      if (!models.length && !numbers.length) { msg.style.color = "#c62828"; msg.textContent = "車両マスタを読み込めませんでした"; return; }
       const onRoute = new Set(), all = new Set();
       models.forEach(r => {
         const m = String(r["車両形式"] || "").trim(); if (!m) return; all.add(m);
         if (String(r["路線"] || "").split(/[,、\/\n]/).map(x => x.trim()).includes(route)) onRoute.add(m);
       });
-      const list = [...(onRoute.size ? onRoute : all)];
+      listModels = [...(onRoute.size ? onRoute : all)];
       msg.textContent = onRoute.size ? "" : "この路線の形式がマスタに無いため、すべての形式を出しています";
-      selM.innerHTML = `<option value="">形式を選んでください</option>` + list.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
-      const fillNum = () => {
-        const m = selM.value;
-        const rows = numbers.filter(r => String(r["車両形式"] || "").trim() === m);
-        const seen = new Set(), opts = [];
-        rows.forEach(r => {
-          const n = cleanNum(r["車番"]); if (!n || seen.has(n)) return; seen.add(n);
-          const memo = String(r["備考"] || "").trim();
-          const since = new Date(String(r["入場いつから"] || "").replace(/\//g, "-")); // 入場前の車番は注記
-          const before = !isNaN(since) && since > serviceDate ? "［入場前］" : "";
-          opts.push(`<option value="${esc(n)}">${esc(n)}${before}${memo ? "（" + esc(memo) + "）" : ""}</option>`);
-        });
-        selN.innerHTML = m ? (`<option value="">車番を選んでください</option>` + opts.join("")) : `<option value="">先に形式を選んでください</option>`;
-        selN.disabled = !m;
-      };
-      selM.onchange = () => { fillNum(); };
-      if (cur && cur.model && list.includes(cur.model)) { selM.value = cur.model; fillNum(); if (cur.number) selN.value = cleanNum(cur.number); } else fillNum();
-    };
-    fill();
+      if (cur0 && cur0.model && listModels.includes(cur0.model)) { if (cur0.number) setChosen(cur0.model, cleanNum(cur0.number)); showFormations(cur0.model); }
+      else showModels();
+    })();
     go.onclick = () => {
-      const model = selM.value, number = selN.value;
-      if (!model || !number) { msg.style.color = "#c62828"; msg.textContent = "形式と車番を選んでください"; return; }
+      if (!chosen) { msg.style.color = "#c62828"; msg.textContent = "編成を選んでください"; return; }
+      const model = chosen.model, number = chosen.number;
       go.disabled = true; msg.style.color = "#666"; msg.textContent = "投稿中…";
       const payload = {
         date: dk, company: train.company || (st.ctx && st.ctx.company) || "", route, diaId: train.diaId || "", unban: train.unban || "",
