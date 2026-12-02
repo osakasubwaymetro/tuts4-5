@@ -1,3 +1,5 @@
+// trainpos.js v1.43.1
+// 1.43.1: 形式のみ投稿（車番なし）の表示を変更。アイコン下の車番ボックスに、車番の代わりに形式名（〇〇系）を出す。
 // trainpos.js v1.43.0
 // 1.43.0: 車番投稿で「形式は分かるが車番は分からない」場合に対応。編成一覧の先頭に「車番不明（形式のみ）」を追加し、車番なし（number=""）で投稿できる。
 //        表示は、形式のみの投稿も車番投稿として所定形式より優先（乗車記録 ＞ 車番投稿 ＞ 所定形式）。アイコンは形式の画像URL、車番ラベルは出さない。
@@ -1970,7 +1972,7 @@
         const fm = plan.assigned[j];
         const defIcons = !fm ? mviews[mi].defIcons : [];
         const icon = fm ? resolveIcon(fm.model, fm.number) : (defIcons.length ? defIcons[iconIdx(defIcons.length)] : FALLBACK_TRAIN_IMAGE);
-        views.push({ icon, defIcons, mi, slot: j + 1, num: fm && fm.number ? cleanNum(fm.number) : "" });
+        views.push({ icon, defIcons, mi, slot: j + 1, num: fm ? (fm.number ? cleanNum(fm.number) : (fm.model || "")) : "" });
       }
       // 右側は画面の下へ進むので、先頭の編成が下に来るよう逆順にする
       if (side === "right") { views.reverse(); mviews.reverse(); }
