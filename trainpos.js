@@ -1,3 +1,7 @@
+// trainpos.js v1.43.0
+// 1.43.0: 車番投稿で「形式は分かるが車番は分からない」場合に対応。編成一覧の先頭に「車番不明（形式のみ）」を追加し、車番なし（number=""）で投稿できる。
+//        表示は、形式のみの投稿も車番投稿として所定形式より優先（乗車記録 ＞ 車番投稿 ＞ 所定形式）。アイコンは形式の画像URL、車番ラベルは出さない。
+//        送るキーは従来どおり（numberが空になるだけ）。
 // trainpos.js v1.42.0
 // 1.42.0: 車番投稿ダイアログの選び方を、index.htmlの乗車投稿と同じ方式に変更。形式（アイコン付き一覧）→その形式の全編成を「アイコン＋編成番号」の
 //        一覧で出してタップで選ぶ（見出し行でのグループ絞り込み付き）。プルダウンは廃止。「🔍 車両検索」で車番を入れると、numberタブの各号車列
@@ -725,6 +729,7 @@
   // 車番投稿ダイアログ（1.42.0）: index.html の乗車投稿と同じ選び方（形式→編成のアイコン一覧／🔍車両検索）
   const POST_CSS = `#tpPostDlg .csr{background:#fff;border:1.5px solid #E3E8F0;border-radius:10px;padding:8px 10px;margin-bottom:8px;cursor:pointer}
 #tpPostDlg .csr:active{border-color:#004C97;background:#EEF4FF}
+#tpPostDlg .csr.unk{border-style:dashed}
 #tpPostDlg .csr.sel{border-color:#1e6fd9;background:#EAF2FF;box-shadow:0 0 0 2px #1e6fd933}
 #tpPostDlg .csr-main{display:flex;align-items:center;gap:12px}
 #tpPostDlg .csr-icon{width:56px;height:56px;object-fit:contain;border-radius:8px;background:#f7f7f7;flex-shrink:0}
@@ -766,7 +771,7 @@
     let chosen = null; // {model, number}
     const setChosen = (model, number) => {
       chosen = { model, number };
-      selLbl.textContent = `選択中: ${model} ${formationLabel(number)}`;
+      selLbl.textContent = number ? `選択中: ${model} ${formationLabel(number)}` : `選択中: ${model}（車番不明・形式のみ）`;
       go.disabled = false; go.style.opacity = "1";
     };
     const imgOf = r => {
@@ -813,9 +818,13 @@
       body.innerHTML = `<button type="button" class="pd-btn" id="tpPostBack">← 形式を選び直す（${esc(model)}）</button>
         <button type="button" class="pd-btn" id="tpPostSearch">🔍 車両検索（車番から探す）</button>
         ${named.length ? `<select id="tpPostGrp" class="pd-btn"><option value="">すべて表示</option>${named.map((g, i) => `<option value="${i}">${esc(g.label)}</option>`).join("")}</select>` : ""}
+        <div class="csr unk" id="tpPostUnk"><div class="csr-main">${imgTag(resolveIcon(model, ""))}<div class="csr-info"><div class="csr-header"><span>車番不明（形式のみ）</span></div><span class="csr-note">${esc(model)}のアイコンで表示します</span></div></div></div>
         <div id="tpPostArea"></div>`;
       body.querySelector("#tpPostBack").onclick = showModels;
       body.querySelector("#tpPostSearch").onclick = showSearch;
+      const unk = body.querySelector("#tpPostUnk");
+      unk.onclick = () => { body.querySelectorAll(".csr.sel").forEach(x => x.classList.remove("sel")); unk.classList.add("sel"); setChosen(model, ""); };
+      if (chosen && chosen.model === model && !chosen.number) unk.classList.add("sel");
       const area = body.querySelector("#tpPostArea");
       const render = gi => {
         const rows = gi === "" || gi == null ? all : named[+gi].rows;
@@ -855,11 +864,11 @@
       });
       listModels = [...(onRoute.size ? onRoute : all)];
       msg.textContent = onRoute.size ? "" : "この路線の形式がマスタに無いため、すべての形式を出しています";
-      if (cur0 && cur0.model && listModels.includes(cur0.model)) { if (cur0.number) setChosen(cur0.model, cleanNum(cur0.number)); showFormations(cur0.model); }
+      if (cur0 && cur0.model && listModels.includes(cur0.model)) { setChosen(cur0.model, cur0.number ? cleanNum(cur0.number) : ""); showFormations(cur0.model); }
       else showModels();
     })();
     go.onclick = () => {
-      if (!chosen) { msg.style.color = "#c62828"; msg.textContent = "編成を選んでください"; return; }
+      if (!chosen) { msg.style.color = "#c62828"; msg.textContent = "形式を選んで、編成（または「車番不明」）を選んでください"; return; }
       const model = chosen.model, number = chosen.number;
       go.disabled = true; msg.style.color = "#666"; msg.textContent = "投稿中…";
       const payload = {
