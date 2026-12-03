@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html lang="ja">
-<!-- version: 1.1.0 -->
+<!-- version: 1.2.0 -->
+<!-- 1.2.0: 追い越し交点の補正（NAVITIME方式）を追加。時刻表には停車駅の時刻しか無く、停車駅どうしを直線で結ぶと、停車中の列車を追い越すスジの交点が駅の間にズレるため、
+     停車時間の長い駅（初期2分以上）を追い越し候補として、追い越す側のスジにその駅の通過時刻（補正点）を足し、交点を駅に合わせる。
+     「追い越し補正」のチェックで 従来の直線 と切り替えられる。値の調整や詳細は pass_estimate.js 1.0.0（新規）の先頭コメント。 -->
 <!-- 1.1.0: UI/UX監査の対応（密度対策）。本数が多い路線では、初期の拡大を本数に応じて上げ、線を細く・薄くする。
      スジの選択は、線の近くをタップした時に一番近い列車を選ぶ方式に変更（本数が多くても押せる・描画も軽い）。
      列車番号は、ズームが十分な時だけ、重ならないものだけ表示。向き（↓/↑）での絞り込みを追加。
@@ -44,6 +47,7 @@
   <div class="dg-tools" id="dgTools" style="display:none">
     <span>横の拡大:</span><button type="button" id="dgMinus">－</button><button type="button" id="dgPlus">＋</button>
     <label><input type="checkbox" id="dgNum"> 列車番号を表示（拡大時）</label>
+    <label><input type="checkbox" id="dgPe" checked> 追い越し補正</label>
     <label>向き <select id="dgDir"><option value="">すべて</option><option value="d">↓ 図の下向き</option><option value="u">↑ 図の上向き</option></select></label>
     <span id="dgZ" style="color:#777"></span><span id="dgSel" style="color:#004C97"></span>
   </div>
@@ -56,14 +60,16 @@
 <script>checkLogin();</script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
+<script src="pass_estimate.js?v=1.0.0"></script>
 <script src="dia_view.js?v=1.1.0"></script>
 <script>
 (function () {
   const { esc, fmt, ymd } = DiaView;
   const TOP = 26, BOT = 22;
   const ZOOMS = [50, 70, 100, 140, 200, 280, 400, 560];
-  let ctl = null, cur = null, hidden = new Set(), zi = 2, zUser = false, selNum = null, selUnban = null, showNum = false, dir = "";
+  let ctl = null, cur = null, hidden = new Set(), zi = 2, zUser = false, selNum = null, selUnban = null, showNum = false, dir = "", usePe = true;
   let segsAll = [];  // 直近の描画の、線分（クリックの当たり判定用）
+  try { usePe = localStorage.getItem("dg_pe") !== "0"; } catch (e) { /* ignore */ }
   try { const z = localStorage.getItem("dg_zoom"); if (z !== null && +z >= 0 && +z < ZOOMS.length) { zi = +z; zUser = true; } } catch (e) { /* ignore */ }
   const first = DiaView.firstQuery;
   selNum = first.get("train") || null; selUnban = first.get("unban") || null;
@@ -96,7 +102,23 @@
     segsAll = [];
     const isSel = T => (selNum != null && T.num === selNum) || (selUnban != null && selNum == null && T.unban === selUnban);
     const anySel = selNum != null || selUnban != null;
-    const ptsOf = T => { const pts = []; T.mapped.forEach(s => { if (s.a != null) pts.push([X(s.a), Y(s.i)]); if (s.d != null && s.d !== s.a) pts.push([X(s.d), Y(s.i)]); }); return pts; };
+    // 追い越し補正（pass_estimate.js）: 全列車のうち、停車中の列車を追い越すスジに、その駅での通過時刻の点を足す
+    let peMap = new Map();
+    if (usePe && window.PassEstimate) {
+      const sig = PassEstimate.sig();
+      if (!data._pe || data._pe.sig !== sig) {
+        const inp = data.trains.map(T => ({ T, pts: T.mapped.filter(s => s.a != null || s.d != null).map(s => ({ i: s.i, a: s.a != null ? s.a : s.d, d: s.d != null ? s.d : s.a })) }));
+        const r = PassEstimate.compute(inp), mp = new Map();
+        r.forEach((v, k) => mp.set(k.T, v));
+        data._pe = { sig, map: mp };
+      }
+      peMap = data._pe.map;
+    }
+    const ptsOf = T => {
+      const ev = []; T.mapped.forEach(s => { if (s.a != null) ev.push([s.a, s.i]); if (s.d != null && s.d !== s.a) ev.push([s.d, s.i]); });
+      const ex = peMap.get(T); if (ex) { ex.forEach(e => ev.push([e.t, e.i])); ev.sort((x, y) => x[0] - y[0]); }
+      return ev.map(q => [X(q[0]), Y(q[1])]);
+    };
     const line = (T, pts, sw, op) => `<polyline points="${pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ")}" fill="none" stroke="${esc(T.color)}" stroke-width="${sw}"${T.dashed ? ' stroke-dasharray="5 3"' : ""} stroke-linejoin="round" opacity="${op}"/>`;
     const sels = [], placed = new Set();
     const wantNum = showNum && pph >= 200;
@@ -121,7 +143,7 @@
     document.getElementById("dgBox").style.display = "block";
     document.getElementById("dgTools").style.display = "";
     document.getElementById("dgSel").textContent = selNum != null ? `選択中: ${selNum}（図の余白をタップで解除）` : selUnban != null ? `運用 ${selUnban} の列車を表示中（図の余白をタップで解除）` : "";
-    document.getElementById("dgZ").textContent = `${trains.length}本・${pph}px/時`;
+    document.getElementById("dgZ").textContent = `${trains.length}本・${pph}px/時${usePe ? "・補正" + peMap.size + "本" : ""}`;
     document.querySelector("#dgScroll svg").onclick = ev => {
       const r = ev.currentTarget.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
       let best = null, bd = 10; // 10px以内で、一番近い列車
@@ -170,6 +192,8 @@
   document.getElementById("dgPlus").onclick = () => setZ(1);
   document.getElementById("dgMinus").onclick = () => setZ(-1);
   document.getElementById("dgNum").onchange = e => { showNum = e.target.checked; render(); };
+  document.getElementById("dgPe").checked = usePe;
+  document.getElementById("dgPe").onchange = e => { usePe = e.target.checked; try { localStorage.setItem("dg_pe", usePe ? "1" : "0"); } catch (x) { /* ignore */ } render(); };
   document.getElementById("dgDir").onchange = e => { dir = e.target.value; render(); };
   (async () => {
     ctl = await DiaView.mountControls(document.getElementById("dgCtl"), run);

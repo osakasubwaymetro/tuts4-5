@@ -1,3 +1,8 @@
+// trainpos.js v1.44.0
+// 1.44.0: 追い越し交点の補正（NAVITIME方式）。通過駅の通過時刻は時刻表に無く、停車駅の間を等速で進めていたため、停車中の列車を追い越す列車が
+//        駅の間で追い越して見えていた。その運行日に走る列車どうしで、長い停車（初期2分以上）をしている駅を追い越し候補として、追い越す列車に
+//        その駅での通過時刻（補正点）を足し、追い越しが駅で起こるようにした（間の通過駅の時刻は補正点に合わせて引き直す）。
+//        補正の中身・調整できる値は pass_estimate.js 1.0.0（新規。linemap.html から trainpos.js より前に読み込む）。無い時・エラー時は従来どおり。
 // trainpos.js v1.43.1
 // 1.43.1: 形式のみ投稿（車番なし）の表示を変更。アイコン下の車番ボックスに、車番の代わりに形式名（〇〇系）を出す。
 // trainpos.js v1.43.0
@@ -1248,7 +1253,7 @@
       }
     }
     const onObjs = out.filter(x => idxOf.has(x.s));
-    const on = onObjs.map(x => ({ i: idxOf.get(x.s), a: x.a, d: x.d, pass: x.pass }));
+    const on = onObjs.map(x => ({ i: idxOf.get(x.s), a: x.a, d: x.d, pass: x.pass, orig: x.orig }));
     onObjs.forEach((x, n) => { if (x.gapTo) { const m = onObjs.indexOf(x.gapTo); if (m === n + 1) on[n].gapNext = on[m]; } });
     train._on = on; train._onRoute = ctx.routeVal;
     return on;
@@ -1333,9 +1338,28 @@
     }
     return null;
   }
-  function locate(train, t, ctx) {
+  // 追い越し交点の補正（1.44.0）: その運行日に走る列車どうしで、停車中の列車を追い越す列車に「長い停車駅での通過時刻」を足す（pass_estimate.js）
+  function corrMapFor(ctx, sd, hol) {
+    if (!window.PassEstimate || !PassEstimate.config.enabled) return null;
+    const key = ymd(sd) + "|" + ctx.routeVal + "|" + PassEstimate.sig();
+    const c = st._pcache;
+    if (c && c.key === key && c.trains === st.trains) return c.map;
+    const inp = [];
+    st.trains.forEach(tr => {
+      if (!runsOn(tr, sd, hol)) return;
+      const on = buildOnRoute(tr, ctx);
+      if (!on || on.length < 2) return;
+      inp.push({ tr, pts: on.map(e => ({ i: e.i, a: e.a, d: e.d, pass: !e.orig, gap: !!e.gapNext })) });
+    });
+    const r = PassEstimate.compute(inp), map = new Map();
+    r.forEach((v, k) => map.set(k.tr, v));
+    st._pcache = { key, trains: st.trains, map };
+    return map;
+  }
+  function locate(train, t, ctx, corr) {
     const N = ctx.stationsOnRoute.length;
-    const on = buildOnRoute(train, ctx);
+    let on = buildOnRoute(train, ctx);
+    if (corr && corr.length) { if (!corr._on) corr._on = PassEstimate.mergeOn(on, corr); on = corr._on; }
     // 並走路線の列車は、この路線の駅に2駅以上かかる場合だけ出す（乗換駅に停まるだけの列車は出さない）
     if (train.viaParallel && on.length < 2) return null;
     if (!on.length) return null;
@@ -1509,9 +1533,11 @@
     const holidayYest = isHoliday(yesterday);
     // 今日のダイヤ（t=現在秒）と、昨日のダイヤの日跨ぎ分（t=現在秒+24h）の両方を見る
     [[baseDate, nowSec, holidayNow], [yesterday, nowSec + 86400, holidayYest]].forEach(([sd, t, hol]) => {
+      let cmap = null;
+      try { cmap = corrMapFor(ctx, sd, hol); } catch (e) { cmap = null; console.warn("[追い越し補正]", e); }
       st.trains.forEach(tr => {
         if (!runsOn(tr, sd, hol)) return;
-        const pos = locate(tr, t, ctx);
+        const pos = locate(tr, t, ctx, cmap && cmap.get(tr));
         if (!pos) return;
         // 在線表示は、同じ運用の前の列車がまだ走行中なら出さない（前の列車を引き続き出す）
         if (pos.waiting && prevStillRunning(tr, t)) return;

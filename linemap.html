@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.37 -->
+<!-- version: 1.33.38 -->
+<!-- 1.33.38: trainpos.js 1.44.0（追い越し交点の補正）。pass_estimate.js 1.0.0 を trainpos.js より前に読み込む -->
 <!-- 1.33.37: trainpos.js 1.43.1（形式のみ投稿でアイコン下に形式名を表示） -->
 <!-- 1.33.36: trainpos.js 1.43.0（車番投稿: 形式のみ投稿に対応） -->
 <!-- 1.33.35: trainpos.js 1.42.0（車番投稿の選び方をindexの乗車投稿と同じ方式に: 形式→編成アイコン一覧、🔍車両検索） -->
@@ -668,7 +669,8 @@
 <script src="timetable.js?v=1.22.0"></script>
 <script src="trainnavi.js?v=1.12.1"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="trainpos.js?v=1.43.1"></script>
+<script src="pass_estimate.js?v=1.0.0"></script>
+<script src="trainpos.js?v=1.44.0"></script>
 <script>initNav("乗車路線マップ確認用");</script>
 <script>
 const username = checkLogin();
