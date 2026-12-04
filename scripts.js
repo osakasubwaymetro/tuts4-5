@@ -1,4 +1,12 @@
-// version: 1.49.0
+// version: 1.51.0
+// 1.51.0: 降車駅の記録ダイアログで「乗り換えっぽさ」を計算し、乗り換えっぽい時だけ「🔀 乗換駅」ボタンの枠をぽわーんと光らせる。
+//         手がかりは、この降車を聞くきっかけになった「次の乗車」。次の乗車駅が、前の乗車の路線（直通先を含む）にある駅で、路線が違えば乗り換えの可能性が高い。
+//         ほかに、2つの乗車の間隔・同じ旅（tripId）か・直通先の路線への乗車ではないか・乗車駅に戻っただけではないか、で加点減点（computeTransferHint。基準は TRANSFER_GLOW_MIN 点）。
+//         駅選択に「🔀 乗換駅（別路線へ乗り換え・直通）」ボタンを追加（押すと、従来からある「どの駅で乗り換え→次の路線→降車駅」の流れに入る）。
+//         光るのは約10回で止まり、その後は枠色だけ残る。「動きを減らす」設定の端末は光らせず枠色だけ。
+// 1.50.0: 車番投稿（trainpos/linemapから上げる投稿。GAS「tuts4-車番投稿」）だけがあって乗車記録が無い運用でも、運用を選んだ時に車両形式・車番を自動で入れる。
+//         運行日（3:00切り替え）×ダイヤID×運番×編成位置1 が一致する当日の最後の投稿を使う。優先順位は 乗車記録 ＞ 車番投稿。
+//         形式だけの投稿（車番なし）は形式だけ入れる。併結の候補は従来どおり対象外。
 // 1.49.0: 同名路線の全会社を合体表示。DiagramStatic.routeList が複数会社のダイヤを合体して返す時（merged）は、会社で絞らず路線だけで絞る。シートは会社込みで引く（会社が違っても ID_運番 がぶつからない）。ダイヤ候補に diagCompany を持たせる
 // 1.48.1: 今日の編成の自動入力で、24時以上の時刻表記（24:17）を0時台として読む（走行位置MAPの時刻の読み方と合わせた）。
 // 1.48.0: 過去の乗車記録から（運番付きのダイヤ候補で）運用を選んだ時、その運用の「今日の編成」が他の人の今日の投稿ですでに分かっていれば、車両形式・車番・連結編成数を自動で入れる。
@@ -2488,12 +2496,45 @@ async function findTodayFormationForUnit(diagId, unban, allRides, diagCompany) {
   return best;
 }
 
+// 車番投稿（trainpos/linemap から上げる投稿）のGAS。GET ?date=YYYY-MM-DD でその日の投稿一覧 {ok,date,posts:[{ts,date,company,route,diaId,unban,model,number,trainNo,pos,poster}]}
+const FORMATION_POSTS_URL = "https://script.google.com/macros/s/AKfycbzr8L-dw5CNC-YA9vkEAHMZnLQOFFIp8X9sjM9DptcIcbVIKEcTo50NDB4DojJKrlJ4SQ/exec";
+const FORMATION_POSTS_MEMO_MS = 60 * 1000;
+const _fmPostsMemo = new Map(); // 運行日 → { t, promise }
+function fetchFormationPosts(dk) {
+  const m = _fmPostsMemo.get(dk);
+  if (m && Date.now() - m.t < FORMATION_POSTS_MEMO_MS) return m.promise;
+  const promise = fetch(FORMATION_POSTS_URL + "?date=" + encodeURIComponent(dk), { cache: "no-store" })
+    .then(r => r.json())
+    .then(j => (j && j.ok && Array.isArray(j.posts)) ? j.posts : null)
+    .catch(() => null)
+    .then(v => { if (v === null) _fmPostsMemo.delete(dk); return v; }); // 失敗は覚えない
+  _fmPostsMemo.set(dk, { t: Date.now(), promise });
+  return promise;
+}
+// 今日（運行日）の車番投稿から、ダイヤID×運番×編成位置が一致する最後の1件を探す。無ければ null
+async function findPostedFormation(diagId, unban, pos) {
+  const now = getEffectiveNow();
+  const svc = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getHours() < 3 ? 1 : 0)); // 運行日は3:00で切り替え
+  const posts = await fetchFormationPosts(_ymdKey(svc));
+  if (!posts) return null;
+  let hit = null;
+  posts.forEach(x => { // 時系列順に来るので、後のものが前のものを上書き＝最後の1件
+    if (String(x.diaId || "") === String(diagId) && String(x.unban || "") === String(unban) && (parseInt(x.pos, 10) || 1) === pos) hit = x;
+  });
+  if (!hit) return null;
+  const model = String(hit.model || "").trim();
+  if (!model) return null;
+  return { model, number: cleanFormationNumber(String(hit.number || "")), count: 0, fromPost: true };
+}
+
 async function autofillFormationFromToday(c) {
   try {
     if (!c || !c.isDiagram || c.coupled || !c.diagId || !c.unban) return; // 運番が分かるダイヤ候補（併結を除く）だけ
+    // 優先順位: 乗車記録（他の人の今日の投稿）＞ 車番投稿
+    let f = null;
     const all = _ridesAllForFormation;
-    if (!all || !all.length) return;
-    const f = await findTodayFormationForUnit(c.diagId, c.unban, all, c.diagCompany);
+    if (all && all.length) f = await findTodayFormationForUnit(c.diagId, c.unban, all, c.diagCompany);
+    if (!f || !f.model) f = await findPostedFormation(c.diagId, c.unban, 1);
     if (!f || !f.model) return;
     const modelSel = document.getElementById("model");
     if (!modelSel || ![...modelSel.options].some(o => o.value === f.model)) return; // この路線の車両形式に無ければ何もしない
@@ -2512,7 +2553,7 @@ async function autofillFormationFromToday(c) {
       _formCountTouched = true; // 併結の数に合わせ直されないように
       setFormCount(f.count, Number(document.getElementById("formPos")?.value) || 1);
     }
-    showFormationAutoNote(`他の人の今日の投稿から入れました：${f.model}${numOk ? " " + formatFormationLabel(f.number) : ""}${f.count > 1 ? `（${f.count}連結）` : ""}`);
+    showFormationAutoNote(`${f.fromPost ? "車番投稿から入れました：" : "他の人の今日の投稿から入れました："}${f.model}${numOk ? " " + formatFormationLabel(f.number) : ""}${f.count > 1 ? `（${f.count}連結）` : ""}`);
   } catch (e) { console.warn("今日の編成の自動入力に失敗:", e); }
 }
 
@@ -2651,8 +2692,55 @@ function formatRideTimeLabel(rideTime) {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}(${weekday}) ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/* ----------------------------------------
+   降車駅ダイアログの「乗り換えっぽさ」（1.51.0）
+   このダイアログは、次の乗車を投稿した時に「前の乗車はどこで降りた？」と聞く形で開く。
+   なので手がかりは「次の乗車」（保留中の投稿 tuts4_pending_descent）。
+   ・次の乗車駅が、前の乗車の路線（via_の直通先も含む）にある駅で、路線が違う → 乗り換えた可能性が高い（+70）
+   ・2つの乗車の間隔が短い +15／やや短い +5／4時間より長い −40
+   ・同じ旅（tripId が同じ）+10 ／ 次の乗車が直通先の路線 −30 ／ 次の乗車駅が前の乗車の乗車駅そのもの −30
+   次の乗車が分からない（ヘッダーから手動で開いた等）時は光らせない。TRANSFER_GLOW_MIN 点以上で光る。
+---------------------------------------- */
+const TRANSFER_GLOW_MIN = 70;
+function _routeChainOf(routeVal) { // 路線と、via_でつながる直通先の路線（多段も）
+  const seen = new Set();
+  const walk = r => {
+    if (!r || seen.has(r)) return;
+    seen.add(r);
+    (allstationData || []).filter(x => x["路線"] === r && isViaEntry(x["駅名"])).forEach(x => walk(viaTargetRoute(x["駅名"])));
+  };
+  walk(routeVal);
+  return seen;
+}
+function computeTransferHint(prev) {
+  const out = { score: 0, likely: false, reasons: [] };
+  try {
+    let next = null;
+    try { next = JSON.parse(localStorage.getItem("tuts4_pending_descent") || "null"); } catch (e) { next = null; }
+    if (!next || next.username !== prev.username || !next.station || !next.route) return out;
+    const tPrev = new Date(prev.rideTime), tNext = new Date(next.rideTime);
+    if (isNaN(tPrev) || isNaN(tNext) || tNext <= tPrev) return out; // 同じ乗車（手動で開いた）や古い投稿は手がかりにしない
+    const chain = _routeChainOf(prev.route);
+    const onChain = [...chain].some(r => (allstationData || []).some(x => x["路線"] === r && !isViaEntry(x["駅名"]) && isStationNameMatch(x["駅名"], next.station)));
+    const diffRoute = next.route !== prev.route;
+    if (onChain && diffRoute) { out.score += 70; out.reasons.push("次の乗車駅が前の路線にあり、路線が違う"); }
+    else if (onChain) { out.score += 10; }
+    else return out; // 次の乗車駅が前の路線に無ければ、乗り換えとは言えない
+    const gapMin = (tNext - tPrev) / 60000;
+    if (gapMin <= 90) { out.score += 15; out.reasons.push("乗車の間隔が短い"); }
+    else if (gapMin <= 240) out.score += 5;
+    else { out.score -= 40; out.reasons.push("間隔が長い"); }
+    if (prev.tripId && next.tripId && prev.tripId === next.tripId) out.score += 10;
+    if (diffRoute && chain.has(next.route)) { out.score -= 30; out.reasons.push("直通先の路線への乗車"); }
+    if (prev.station && isStationNameMatch(prev.station, next.station)) { out.score -= 30; out.reasons.push("乗車駅に戻っただけ"); }
+    out.likely = out.score >= TRANSFER_GLOW_MIN;
+  } catch (e) { /* 判定できなければ光らせない */ }
+  return out;
+}
+
 function openDescentPopup(prev) {
   setModalTitle("降車駅の記録");
+  const transferHint = computeTransferHint(prev);
 
   const list = document.getElementById("historyModalList");
   const timeLabel = formatRideTimeLabel(prev.rideTime);
@@ -2757,6 +2845,12 @@ function openDescentPopup(prev) {
         ? `↑${currentRoute}のどこで降りましたか？`
         : "↑この乗車、どこで降りましたか？";
       items = buildStationItems(currentRoute);
+      // 別の路線に乗り換えた時の入口（乗り換えっぽい時は枠を光らせる。1.51.0）
+      items.push({
+        label: "🔀 乗換駅（別路線へ乗り換え・直通）",
+        extraClass: "descent-junction-btn" + (transferHint.likely ? " descent-glow" : ""),
+        onClick: () => { mode = "junction"; render(); }
+      });
     } else if (mode === "junction") {
       promptText = `↑${currentRoute}のどの駅で乗り換え・直通しますか？`;
       items = stationNamesFor(currentRoute)
