@@ -1,4 +1,11 @@
-// version: 1.51.0
+// version: 1.53.0
+// 1.53.0: 乗り換えっぽさで光らせる場所を、駅名選択の画面の「乗換駅（乗り換えっぽい駅）」そのものに変更。駅の一覧のうち、乗り換えっぽいと判定した駅のボタンを枠点滅させる
+//         （選ぶ前に「ここで乗り換えそう」が分かるように。光った駅が一覧の外に隠れていたら、見える位置までスクロールする）。1.52.0の「乗り継ぎ中」ボタンの点滅は外した。
+//         判定は駅ごと（computeTransferHint(prev, 駅名)）。基準は従来どおり（次の乗車の乗車駅と同じ駅で、路線が違う等）。
+// 1.52.0: 乗り換えっぽさで光らせる場所を変更。駅を選んだあとの「🚃 乗り継ぎ中（旅を続ける）／🏁 ここで旅を終える」のうち、乗り継ぎ側（🚃）を、
+//         選んだ降車駅が乗り換えっぽい時に枠点滅させる（選んだ駅ごとに判定。computeTransferHint(prev, 降車駅)）。1.51.0で足した駅選択画面の「🔀 乗換駅」ボタンは外した。
+//         判定: 次の乗車（保留中の投稿）の乗車駅＝降車駅で路線が違えば乗り換え確度が高い。次の乗車が分からない時は、降車駅が他路線と接続する駅
+//         （＋終点でない）だけでは足りないので光らせない。光るのは約10回で止まり、その後は枠色だけ残る。
 // 1.51.0: 降車駅の記録ダイアログで「乗り換えっぽさ」を計算し、乗り換えっぽい時だけ「🔀 乗換駅」ボタンの枠をぽわーんと光らせる。
 //         手がかりは、この降車を聞くきっかけになった「次の乗車」。次の乗車駅が、前の乗車の路線（直通先を含む）にある駅で、路線が違えば乗り換えの可能性が高い。
 //         ほかに、2つの乗車の間隔・同じ旅（tripId）か・直通先の路線への乗車ではないか・乗車駅に戻っただけではないか、で加点減点（computeTransferHint。基準は TRANSFER_GLOW_MIN 点）。
@@ -2693,46 +2700,37 @@ function formatRideTimeLabel(rideTime) {
 }
 
 /* ----------------------------------------
-   降車駅ダイアログの「乗り換えっぽさ」（1.51.0）
-   このダイアログは、次の乗車を投稿した時に「前の乗車はどこで降りた？」と聞く形で開く。
-   なので手がかりは「次の乗車」（保留中の投稿 tuts4_pending_descent）。
-   ・次の乗車駅が、前の乗車の路線（via_の直通先も含む）にある駅で、路線が違う → 乗り換えた可能性が高い（+70）
-   ・2つの乗車の間隔が短い +15／やや短い +5／4時間より長い −40
-   ・同じ旅（tripId が同じ）+10 ／ 次の乗車が直通先の路線 −30 ／ 次の乗車駅が前の乗車の乗車駅そのもの −30
-   次の乗車が分からない（ヘッダーから手動で開いた等）時は光らせない。TRANSFER_GLOW_MIN 点以上で光る。
+   降車駅ダイアログの「乗り換えっぽさ」（1.51.0で新設、1.52.0で降車駅ごとの判定、1.53.0で駅名選択の画面の乗換駅を光らせる形に）
+   駅名選択の画面で、乗り換えっぽい駅のボタンを光らせるかどうかを駅ごとに決める。
+   このダイアログは、次の乗車を投稿した時に「前の乗車はどこで降りた？」と聞く形で開くので、手がかりは「次の乗車」（保留中の投稿 tuts4_pending_descent）。
+   ・降車駅＝次の乗車駅 で、路線が違う → 乗り換えた可能性が高い（+70）。路線が同じなら +25（同じ路線で折り返し・乗り直しの可能性）
+   ・降車駅が他の路線とも接続する駅 +10
+   ・2つの乗車の間隔が90分以内 +15／4時間以内 +5／4時間より長い −40
+   ・同じ旅（tripId が同じ）+10
+   ・降車駅が前の乗車の乗車駅そのもの −30
+   次の乗車が分からない時や、降車駅が次の乗車駅と違う時は、光らせない（接続駅というだけでは誤爆しやすいため）。TRANSFER_GLOW_MIN 点以上で光る。
 ---------------------------------------- */
 const TRANSFER_GLOW_MIN = 70;
-function _routeChainOf(routeVal) { // 路線と、via_でつながる直通先の路線（多段も）
-  const seen = new Set();
-  const walk = r => {
-    if (!r || seen.has(r)) return;
-    seen.add(r);
-    (allstationData || []).filter(x => x["路線"] === r && isViaEntry(x["駅名"])).forEach(x => walk(viaTargetRoute(x["駅名"])));
-  };
-  walk(routeVal);
-  return seen;
-}
-function computeTransferHint(prev) {
+function computeTransferHint(prev, alightStation) {
   const out = { score: 0, likely: false, reasons: [] };
   try {
+    if (!alightStation) return out;
     let next = null;
     try { next = JSON.parse(localStorage.getItem("tuts4_pending_descent") || "null"); } catch (e) { next = null; }
     if (!next || next.username !== prev.username || !next.station || !next.route) return out;
     const tPrev = new Date(prev.rideTime), tNext = new Date(next.rideTime);
     if (isNaN(tPrev) || isNaN(tNext) || tNext <= tPrev) return out; // 同じ乗車（手動で開いた）や古い投稿は手がかりにしない
-    const chain = _routeChainOf(prev.route);
-    const onChain = [...chain].some(r => (allstationData || []).some(x => x["路線"] === r && !isViaEntry(x["駅名"]) && isStationNameMatch(x["駅名"], next.station)));
-    const diffRoute = next.route !== prev.route;
-    if (onChain && diffRoute) { out.score += 70; out.reasons.push("次の乗車駅が前の路線にあり、路線が違う"); }
-    else if (onChain) { out.score += 10; }
-    else return out; // 次の乗車駅が前の路線に無ければ、乗り換えとは言えない
+    if (!isStationNameMatch(alightStation, next.station)) return out; // 次の乗車駅と別の駅で降りたなら、乗り換えとは言えない
+    out.score += next.route !== prev.route ? 70 : 25;
+    out.reasons.push(next.route !== prev.route ? "次の乗車駅で降り、路線が違う" : "次の乗車駅で降りた（同じ路線）");
+    const routesHere = new Set((allstationData || []).filter(x => !isViaEntry(x["駅名"]) && isStationNameMatch(x["駅名"], alightStation)).map(x => x["路線"]));
+    if (routesHere.size >= 2) { out.score += 10; out.reasons.push("他路線と接続する駅"); }
     const gapMin = (tNext - tPrev) / 60000;
     if (gapMin <= 90) { out.score += 15; out.reasons.push("乗車の間隔が短い"); }
     else if (gapMin <= 240) out.score += 5;
     else { out.score -= 40; out.reasons.push("間隔が長い"); }
     if (prev.tripId && next.tripId && prev.tripId === next.tripId) out.score += 10;
-    if (diffRoute && chain.has(next.route)) { out.score -= 30; out.reasons.push("直通先の路線への乗車"); }
-    if (prev.station && isStationNameMatch(prev.station, next.station)) { out.score -= 30; out.reasons.push("乗車駅に戻っただけ"); }
+    if (prev.station && isStationNameMatch(prev.station, alightStation)) { out.score -= 30; out.reasons.push("乗車駅に戻っただけ"); }
     out.likely = out.score >= TRANSFER_GLOW_MIN;
   } catch (e) { /* 判定できなければ光らせない */ }
   return out;
@@ -2740,7 +2738,6 @@ function computeTransferHint(prev) {
 
 function openDescentPopup(prev) {
   setModalTitle("降車駅の記録");
-  const transferHint = computeTransferHint(prev);
 
   const list = document.getElementById("historyModalList");
   const timeLabel = formatRideTimeLabel(prev.rideTime);
@@ -2820,7 +2817,11 @@ function openDescentPopup(prev) {
         const key = "st|" + name;
         if (seen.has(key)) return;
         seen.add(key);
-        items.push({ label: name, onClick: () => finishAndSubmit(name) });
+        items.push({
+          label: name,
+          extraClass: computeTransferHint(prev, name).likely ? "descent-glow" : "", // 乗り換えっぽい駅は枠を光らせる（1.53.0）
+          onClick: () => finishAndSubmit(name)
+        });
       }
     });
 
@@ -2845,12 +2846,6 @@ function openDescentPopup(prev) {
         ? `↑${currentRoute}のどこで降りましたか？`
         : "↑この乗車、どこで降りましたか？";
       items = buildStationItems(currentRoute);
-      // 別の路線に乗り換えた時の入口（乗り換えっぽい時は枠を光らせる。1.51.0）
-      items.push({
-        label: "🔀 乗換駅（別路線へ乗り換え・直通）",
-        extraClass: "descent-junction-btn" + (transferHint.likely ? " descent-glow" : ""),
-        onClick: () => { mode = "junction"; render(); }
-      });
     } else if (mode === "junction") {
       promptText = `↑${currentRoute}のどの駅で乗り換え・直通しますか？`;
       items = stationNamesFor(currentRoute)
@@ -2905,6 +2900,10 @@ function openDescentPopup(prev) {
     });
 
     document.getElementById("skipDescentBtn").onclick = () => closeHistoryModal();
+
+    // 光らせた駅（乗換駅）が一覧の見えない位置にあれば、見える位置までスクロールする
+    const glowBtn = list.querySelector(".modal-list button.descent-glow");
+    if (glowBtn) setTimeout(() => { try { glowBtn.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* ignore */ } }, 50);
   }
 
   function finishAndSubmit(finalStation) {
