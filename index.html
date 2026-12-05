@@ -10,7 +10,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>新規投稿</title>
-  <!-- version: 1.23.0 -->
+  <!-- version: 1.25.0 -->
+  <!-- 1.25.0: scripts.js 1.55.0（降車駅の乗り換え判定に、linemapの乗換ボタンと同じ仕組みの「徒歩で乗り換えられる別名の駅」を追加。車番投稿の事前取得は1.24.0のまま） -->
+  <!-- 1.24.0: scripts.js 1.54.0（車番投稿をページを開いた時に先に取得してキャッシュ。運用選択時は待たずに自動入力） -->
   <!-- 1.23.0: scripts.js 1.53.0（乗り換えっぽい駅を光らせる場所を、駅名選択の画面の駅ボタンに変更）。点滅スタイルも駅ボタン用に調整 -->
   <!-- 1.22.0: scripts.js 1.52.0（乗り換えっぽい時に光らせるのを、駅を選んだあとの「乗り継ぎ中」ボタンに変更。駅選択画面の乗換駅ボタンは外した）。スタイルも差し替え -->
   <!-- 1.21.0: scripts.js 1.51.0（車番投稿だけの運用でも形式・車番を自動入力／降車ダイアログの乗換駅ボタンを乗り換えっぽい時だけ光らせる）。.descent-junction-btn / .descent-glow のスタイルを追加 -->
@@ -936,7 +938,7 @@
 <script src="idbcache.js?v=1.0.0"></script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="scripts.js?v=1.53.0"></script>
+<script src="scripts.js?v=1.55.0"></script>
 <script>
   const username = checkLogin();
 

@@ -1,4 +1,12 @@
-// version: 1.53.0
+// version: 1.55.0
+// 1.55.0: 降車駅の乗り換え判定（computeTransferHint）の「降車駅＝次の乗車駅」に、名前一致に加えて「次の乗車駅の乗換候補（徒歩で乗り換えられる別名の駅）に降車駅が含まれる」場合も一致とみなす。
+//         乗換候補は linemap の乗換ボタン（linemap 1.18.0〜）と同じ仕組み（HeartRails Express で駅名から位置を特定→800m以内の駅を駅マスタの路線に当てはめる）で求め、
+//         結果は linemap と同じ端末キャッシュ（tuts4_xfer_v2）に保存・共有する。次の乗車駅1件だけを、index を開いた時と乗車投稿の直後に先読みするので、選択画面の描画は同期のまま。
+//         ダイアログを開いた時に先読みがまだ終わっていなければ、終わった時に光る駅が変わる場合だけ一覧を描き直す。HeartRailsに繋がらない・候補が取れない時は従来の名前一致だけで判定。
+//         スコア計算（路線違い +70 など）と TRANSFER_GLOW_MIN は従来どおり。
+// 1.54.0: 車番投稿の事前取得。index を開いた時に、表示中の運行日（3:00切り替え）の車番投稿をGASから先に取ってキャッシュしておき、運用を選んだ時はそれを参照して待たずに自動入力する
+//         （キャッシュが無い時だけ取りに行く）。古い（1分超）キャッシュは、そのまま使いつつ裏で取り直す。画面に戻った時・日付が変わった後も、その運行日分を取り直す。
+//         自動入力の優先順位（乗車記録 ＞ 車番投稿）、同じ車両に複数投稿なら最新、形式のみ投稿は車番空欄、は従来どおり。
 // 1.53.0: 乗り換えっぽさで光らせる場所を、駅名選択の画面の「乗換駅（乗り換えっぽい駅）」そのものに変更。駅の一覧のうち、乗り換えっぽいと判定した駅のボタンを枠点滅させる
 //         （選ぶ前に「ここで乗り換えそう」が分かるように。光った駅が一覧の外に隠れていたら、見える位置までスクロールする）。1.52.0の「乗り継ぎ中」ボタンの点滅は外した。
 //         判定は駅ごと（computeTransferHint(prev, 駅名)）。基準は従来どおり（次の乗車の乗車駅と同じ駅で、路線が違う等）。
@@ -440,6 +448,7 @@ function updatemodelList() {
 fetchCachedMasterData("station", "https://opensheet.elk.sh/1ZooIjdlOwsLZVjQv6KN53h4X2JYUyULYuJTuhbgk95s/station", data => {
   allstationData = data;
   updatestationList();
+  prefetchTransferCandidates(); // 次の乗車駅の乗換候補を先読み（降車ダイアログの判定用）
 });
 
 document.getElementById("route").addEventListener("change", updatestationList);
@@ -2505,24 +2514,50 @@ async function findTodayFormationForUnit(diagId, unban, allRides, diagCompany) {
 
 // 車番投稿（trainpos/linemap から上げる投稿）のGAS。GET ?date=YYYY-MM-DD でその日の投稿一覧 {ok,date,posts:[{ts,date,company,route,diaId,unban,model,number,trainNo,pos,poster}]}
 const FORMATION_POSTS_URL = "https://script.google.com/macros/s/AKfycbzr8L-dw5CNC-YA9vkEAHMZnLQOFFIp8X9sjM9DptcIcbVIKEcTo50NDB4DojJKrlJ4SQ/exec";
-const FORMATION_POSTS_MEMO_MS = 60 * 1000;
-const _fmPostsMemo = new Map(); // 運行日 → { t, promise }
-function fetchFormationPosts(dk) {
-  const m = _fmPostsMemo.get(dk);
-  if (m && Date.now() - m.t < FORMATION_POSTS_MEMO_MS) return m.promise;
-  const promise = fetch(FORMATION_POSTS_URL + "?date=" + encodeURIComponent(dk), { cache: "no-store" })
-    .then(r => r.json())
-    .then(j => (j && j.ok && Array.isArray(j.posts)) ? j.posts : null)
-    .catch(() => null)
-    .then(v => { if (v === null) _fmPostsMemo.delete(dk); return v; }); // 失敗は覚えない
-  _fmPostsMemo.set(dk, { t: Date.now(), promise });
-  return promise;
+const FORMATION_POSTS_STALE_MS = 60 * 1000; // これより古いキャッシュは、そのまま使いつつ裏で取り直す
+// 運行日 → { posts（取れた一覧。まだ無ければnull）, t（取れた時刻）, promise（取得中なら）}
+const _fmPostsCache = new Map();
+function _svcDateKeyNow() { // 表示中（今の）運行日。3:00で切り替え（0:00〜2:59は前日）
+  const now = getEffectiveNow();
+  return _ymdKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getHours() < 3 ? 1 : 0)));
 }
+function _loadFormationPosts(dk) {
+  let e = _fmPostsCache.get(dk);
+  if (!e) { e = { posts: null, t: 0, promise: null }; _fmPostsCache.set(dk, e); }
+  if (e.promise) return e.promise; // 取得中なら同じものを待つ
+  e.promise = fetch(FORMATION_POSTS_URL + "?date=" + encodeURIComponent(dk), { cache: "no-store" })
+    .then(r => r.json())
+    .then(j => {
+      if (j && j.ok && Array.isArray(j.posts)) { e.posts = j.posts; e.t = Date.now(); }
+      return e.posts; // 失敗した時は、前に取れていた分があればそれを残す（無ければnull）
+    })
+    .catch(() => e.posts)
+    .then(v => { e.promise = null; return v; });
+  return e.promise;
+}
+// 運用を選んだ時に使う。キャッシュがあれば待たずに返し（古ければ裏で取り直す）、まだ無い時だけ取りに行く
+function fetchFormationPosts(dk) {
+  const e = _fmPostsCache.get(dk);
+  if (e && e.posts) {
+    if (Date.now() - e.t > FORMATION_POSTS_STALE_MS && !e.promise) _loadFormationPosts(dk);
+    return Promise.resolve(e.posts);
+  }
+  return _loadFormationPosts(dk);
+}
+// ページを開いた時に、表示中の運行日の車番投稿を先に取っておく（運用を選んだ時に待たなくて済むように）。
+// 日付が変わった（3:00）後や、画面に戻ってきた時も、その時の運行日分を取り直す
+function prefetchFormationPosts() {
+  try {
+    const dk = _svcDateKeyNow();
+    const e = _fmPostsCache.get(dk);
+    if (!e || !e.posts || Date.now() - e.t > FORMATION_POSTS_STALE_MS) _loadFormationPosts(dk);
+  } catch (err) { /* ignore */ }
+}
+prefetchFormationPosts();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") prefetchFormationPosts(); });
 // 今日（運行日）の車番投稿から、ダイヤID×運番×編成位置が一致する最後の1件を探す。無ければ null
 async function findPostedFormation(diagId, unban, pos) {
-  const now = getEffectiveNow();
-  const svc = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getHours() < 3 ? 1 : 0)); // 運行日は3:00で切り替え
-  const posts = await fetchFormationPosts(_ymdKey(svc));
+  const posts = await fetchFormationPosts(_svcDateKeyNow()); // 表示中の運行日（3:00切り替え）の分
   if (!posts) return null;
   let hit = null;
   posts.forEach(x => { // 時系列順に来るので、後のものが前のものを上書き＝最後の1件
@@ -2653,6 +2688,7 @@ function handleTripBookkeeping(routeValue, boundValue, timeValue, stationValue, 
     station: stationValue || "", sujitype: sujitypeValue || "", tripId
   };
   localStorage.setItem("tuts4_pending_descent", JSON.stringify(newPending));
+  prefetchTransferCandidates(); // 降車ダイアログが開くまでに、この乗車駅の乗換候補を先読みしておく
   if (typeof refreshNavDescentButton === "function") refreshNavDescentButton();
   if (typeof navMaybeRefreshRideData === "function") navMaybeRefreshRideData(true);
 }
@@ -2711,6 +2747,113 @@ function formatRideTimeLabel(rideTime) {
    次の乗車が分からない時や、降車駅が次の乗車駅と違う時は、光らせない（接続駅というだけでは誤爆しやすいため）。TRANSFER_GLOW_MIN 点以上で光る。
 ---------------------------------------- */
 const TRANSFER_GLOW_MIN = 70;
+/* ----------------------------------------
+   乗換候補（徒歩で乗り換えられる別名の駅）。linemap の乗換ボタンと同じ仕組み・同じ端末キャッシュ（XF_CACHE_KEY）
+   ①HeartRailsで駅名から位置を特定（同名駅は隣駅の一致で判別）→②その位置から XF_MAX_M 以内の駅を探し、駅マスタの路線に当てはめる
+   hits = [{ route, name, dist, same }]（その駅から乗り換えられる、ほかの路線の駅）
+---------------------------------------- */
+const XF_API = "https://express.heartrails.com/api/json";
+const XF_MAX_M = 800;            // この距離（m）より遠いヒットは乗換にしない
+const XF_CACHE_KEY = "tuts4_xfer_v2";
+const XF_TTL = 30 * 86400 * 1000;
+function xfCanon(n) { return String(n || "").trim().replace(/駅$/, ""); }
+function xfSame(a, b) { return !!a && !!b && isStationNameMatch(xfCanon(a), xfCanon(b)); }
+function xfBaseRoute(r) { return String(r || "").replace(/\[[^\]]*\]\s*$/, "").trim(); }
+function xfNameVariants(name) {
+  const base = xfCanon(name);
+  const set = new Set([base]);
+  (stationAliasData || []).forEach(r => { if (xfCanon(r.official) === base) set.add(xfCanon(r.alias)); if (xfCanon(r.alias) === base) set.add(xfCanon(r.official)); });
+  return [...set];
+}
+function xfNeighbors(route, name) {
+  const rows = (allstationData || []).filter(r => r["路線"] === route);
+  const idx = rows.findIndex(r => r["駅名"] === name);
+  let prev = null, next = null;
+  if (idx === -1) return { prev, next };
+  for (let i = idx - 1; i >= 0; i--) if (!isViaEntry(rows[i]["駅名"])) { prev = rows[i]["駅名"]; break; }
+  for (let i = idx + 1; i < rows.length; i++) if (!isViaEntry(rows[i]["駅名"])) { next = rows[i]["駅名"]; break; }
+  return { prev, next };
+}
+async function xfApi(q) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 8000);
+  try {
+    const r = await fetch(XF_API + "?" + q, { signal: c.signal });
+    const j = await r.json();
+    return (j.response && j.response.station) || [];
+  } catch (e) { return null; } finally { clearTimeout(t); }
+}
+let _xfMem = null;
+function xfCache() {
+  if (_xfMem) return _xfMem;
+  try { _xfMem = JSON.parse(localStorage.getItem(XF_CACHE_KEY) || "{}") || {}; } catch (e) { _xfMem = {}; }
+  return _xfMem;
+}
+function xfSave() { try { localStorage.setItem(XF_CACHE_KEY, JSON.stringify(_xfMem || {})); } catch (e) { /* 容量超過等は無視 */ } }
+function xfGet(route, name) { // 同期で読める。無ければ undefined（先読み前・期限切れ）
+  const e = xfCache()[route + "|" + name];
+  return e && Date.now() - e.t < XF_TTL ? e.hits : undefined;
+}
+const _xfInflight = new Map();
+function xfResolve(route, name) { // 取れなければ null（その時は名前一致だけにフォールバック。保存しない）
+  const key = route + "|" + name;
+  if (_xfInflight.has(key)) return _xfInflight.get(key);
+  const p = (async () => {
+    const nb = xfNeighbors(route, name);
+    let pos = null;
+    for (const q of xfNameVariants(name)) {
+      const ents = await xfApi("method=getStations&name=" + encodeURIComponent(q));
+      if (ents === null) return null; // 繋がらない
+      const ok = e => (!nb.prev && !nb.next) || [e.prev, e.next].some(x => x && (xfSame(x, nb.prev) || xfSame(x, nb.next)));
+      pos = ents.find(ok) || null;
+      if (pos) break;
+    }
+    let hits = [];
+    if (pos) {
+      const near = await xfApi(`method=getStations&x=${encodeURIComponent(pos.x)}&y=${encodeURIComponent(pos.y)}`);
+      if (near === null) return null;
+      const curBase = xfBaseRoute(route), byRoute = new Map();
+      near.forEach(h => {
+        const dist = parseInt(String(h.distance || "0"), 10) || 0;
+        if (dist > XF_MAX_M) return;
+        const rows = (allstationData || []).filter(r => r["駅名"] && !isViaEntry(r["駅名"]) && xfSame(r["駅名"], h.name));
+        const routes = new Set();
+        rows.forEach(r => { if (isLineMatch(r["路線"], h.line)) routes.add(r["路線"]); });
+        rows.forEach(r => {
+          if (routes.has(r["路線"])) return;
+          const n = xfNeighbors(r["路線"], r["駅名"]);
+          if ((h.prev && n.prev && xfSame(n.prev, h.prev)) || (h.next && n.next && xfSame(n.next, h.next)) ||
+              (h.prev && n.next && xfSame(n.next, h.prev)) || (h.next && n.prev && xfSame(n.prev, h.next))) routes.add(r["路線"]);
+        });
+        routes.forEach(rt => {
+          if (rt === route || xfBaseRoute(rt) === curBase) return;
+          const row = rows.find(r => r["路線"] === rt);
+          const cur = byRoute.get(rt);
+          if (!cur || dist < cur.dist) byRoute.set(rt, { route: rt, name: row["駅名"], dist, same: xfSame(row["駅名"], name) });
+        });
+      });
+      hits = [...byRoute.values()].sort((a, b) => (b.same - a.same) || (a.dist - b.dist));
+    }
+    xfCache()[key] = { t: Date.now(), hits };
+    xfSave();
+    return hits;
+  })().catch(() => null).finally(() => _xfInflight.delete(key));
+  _xfInflight.set(key, p);
+  return p;
+}
+// 保留中の次の乗車（tuts4_pending_descent）の乗車駅の乗換候補を先読みする（駅マスタが読めてから。キャッシュ済みなら何もしない）
+function prefetchTransferCandidates() {
+  try {
+    if (!allstationData || !allstationData.length) return null;
+    let next = null;
+    try { next = JSON.parse(localStorage.getItem("tuts4_pending_descent") || "null"); } catch (e) { next = null; }
+    if (!next || !next.route || !next.station) return null;
+    if (next.username && next.username !== localStorage.getItem("username")) return null;
+    if (xfGet(next.route, next.station) !== undefined) return null;
+    return xfResolve(next.route, next.station);
+  } catch (e) { return null; }
+}
+
 function computeTransferHint(prev, alightStation) {
   const out = { score: 0, likely: false, reasons: [] };
   try {
@@ -2720,9 +2863,15 @@ function computeTransferHint(prev, alightStation) {
     if (!next || next.username !== prev.username || !next.station || !next.route) return out;
     const tPrev = new Date(prev.rideTime), tNext = new Date(next.rideTime);
     if (isNaN(tPrev) || isNaN(tNext) || tNext <= tPrev) return out; // 同じ乗車（手動で開いた）や古い投稿は手がかりにしない
-    if (!isStationNameMatch(alightStation, next.station)) return out; // 次の乗車駅と別の駅で降りたなら、乗り換えとは言えない
+    // 降車駅＝次の乗車駅。名前の一致に加えて、徒歩で乗り換えられる別名の駅（次の乗車駅の乗換候補）も同じ扱い。候補が取れていなければ名前一致だけ
+    let walkAlias = false;
+    if (!isStationNameMatch(alightStation, next.station)) {
+      const hits = xfGet(next.route, next.station);
+      walkAlias = !!hits && hits.some(h => isStationNameMatch(h.name, alightStation));
+      if (!walkAlias) return out; // 次の乗車駅と別の駅で降りたなら、乗り換えとは言えない
+    }
     out.score += next.route !== prev.route ? 70 : 25;
-    out.reasons.push(next.route !== prev.route ? "次の乗車駅で降り、路線が違う" : "次の乗車駅で降りた（同じ路線）");
+    out.reasons.push(next.route !== prev.route ? (walkAlias ? "次の乗車駅の乗換駅で降り、路線が違う" : "次の乗車駅で降り、路線が違う") : "次の乗車駅で降りた（同じ路線）");
     const routesHere = new Set((allstationData || []).filter(x => !isViaEntry(x["駅名"]) && isStationNameMatch(x["駅名"], alightStation)).map(x => x["路線"]));
     if (routesHere.size >= 2) { out.score += 10; out.reasons.push("他路線と接続する駅"); }
     const gapMin = (tNext - tPrev) / 60000;
@@ -3381,7 +3530,12 @@ function openAdminStationPicker() {
     document.getElementById("historyModalOverlay").classList.add("show");
   }
 
+  const _glowSig = () => { try { return buildStationItems(currentRoute).filter(it => it.extraClass).map(it => it.label).join("|"); } catch (e) { return ""; } };
+  const _glowBefore = _glowSig();
   render();
+  // 乗換候補の先読みがまだ終わっていなければ、終わった時に光る駅が変わる場合だけ、駅選択の一覧を描き直す
+  const _xfPending = prefetchTransferCandidates();
+  if (_xfPending) _xfPending.then(() => { if (mode === "station" && _glowSig() !== _glowBefore) render(); });
 }
 
 async function applyAdminStation(areaVal, typeVal, countryVal, routeVal, stationVal) {
