@@ -1,4 +1,10 @@
-// trainnavi.js v1.12.1
+// trainnavi.js v1.13.0
+// 1.13.0: 発車アナウンス「次は/□/停車」の発動条件を、時間（発車後30秒以内）から速度に変更（ユーザー要望）。
+//        停車中に観測した最低速度（ほぼ0）から10km/h上がったら発動する。絶対値の10km/hではないので、
+//        停車接近時などに誤って発車扱いしない。発車直後の信号停止で30秒過ぎて言い逃すこともなくなる。
+//        あわせて停車確定の条件を追加：次駅まで500m以内で速度ゼロ（2m/s未満）が3秒続いたら、駅座標点から
+//        200m以上離れた位置で止まっていても停車と確定する（長いホームで座標点に届かず「停車」が
+//        点滅し続けた実機報告への対処）。駅間の信号停止は500m条件の外なので誤爆しない。
 // 1.12.1: 停止位置直前の「n両/停車」を2サイクル（n両/停車/n両/停車）に。パーツ間の間（PART_GAP）はサイクル間も同じ。パーツは使い回しなので先読みへの影響なし。
 // 1.12.0: 音声サーバーURLの初期値を https://desktop-cts1ihv.tail6b4aa7.ts.net に（毎回入力しなくて済むように）。
 //        保存済みのURLがある（入力欄で変更した・空にした）時はそちらを優先。入力欄で変えられる挙動は今まで通り。
@@ -79,7 +85,7 @@
   const VOICE_KEY = "tuts4_navi_voice";
   const TTS_KEY = "tuts4_navi_ttsurl";
   const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
-  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false };
+  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -783,12 +789,12 @@
     if (!gpsFresh()) return tl;
     resolveCoords();
     // 初期位置：最初は時刻の判定を採用
-    if (nv.seg == null) nv.seg = tl && tl.k != null ? { k: tl.k, atStop: !tl.kind || tl.kind !== "run", depAt: Date.now() } : { k: 0, atStop: true, depAt: Date.now() };
+    if (nv.seg == null) nv.seg = tl && tl.k != null ? { k: tl.k, atStop: !tl.kind || tl.kind !== "run", depAt: Date.now(), baseV: 0 } : { k: 0, atStop: true, depAt: Date.now(), baseV: 0 };
     const seg = nv.seg, v = nv.speed || 0;
     // どこかの停車駅の近くで止まっていれば、そこにいると確定する（折り返し・遅延で時刻と食い違った時の補正）
     for (let j = 0; j < ev.length; j++) {
       if (ev[j].c && dist(nv.pos, ev[j].c) < 200 && v < 2 && (Math.abs(j - seg.k) <= 3)) {
-        if (!(seg.k === j && seg.atStop)) { nv.seg = { k: j, atStop: true, depAt: Date.now() }; nv.spoken = new Set(); nv.lastMid = 0; nv.midK = -1; }
+        if (!(seg.k === j && seg.atStop)) { nv.seg = { k: j, atStop: true, depAt: Date.now() }; nv.spoken = new Set(); nv.lastMid = 0; nv.midK = -1; nv.stopMinV = v; nv.zeroSince = 0; }
         break;
       }
     }
@@ -796,7 +802,8 @@
     const cur = ev[sg.k], nxt = ev[sg.k + 1];
     if (!nxt && sg.atStop) { nv.src = "gps"; return { kind: "stop", k: sg.k, src: "gps" }; }
     if (sg.atStop) {
-      if (cur.c && dist(nv.pos, cur.c) > 200) { nv.seg = { k: sg.k, atStop: false, depAt: Date.now() }; }
+      if (nv.stopMinV == null || v < nv.stopMinV) nv.stopMinV = v; // 停車中の最低速度（発車アナウンスの基準）
+      if (cur.c && dist(nv.pos, cur.c) > 200) { nv.seg = { k: sg.k, atStop: false, depAt: Date.now(), baseV: nv.stopMinV == null ? v : nv.stopMinV }; nv.zeroSince = 0; }
       else { nv.src = "gps"; return { kind: "stop", k: sg.k, src: "gps" }; }
     }
     const sg2 = nv.seg;
@@ -804,8 +811,18 @@
     if (!nn) return tl;
     if (!nn.c) return tl; // 次の駅の座標が取れていない間は時刻で代用
     const D = Math.max(0, dist(nv.pos, nn.c) - carOffset()); // 自分が先頭にいる扱い（号車ぶん前へ）
+    // 次駅まで500m以内で速度ゼロが3秒続いたら、座標点から200m以上離れていても停車と確定する
+    if (D <= BRAKE_DIST && v < 2) {
+      if (!nv.zeroSince) nv.zeroSince = Date.now();
+      else if (Date.now() - nv.zeroSince >= 3000) {
+        nv.seg = { k: sg2.k + 1, atStop: true, depAt: Date.now() };
+        nv.spoken = new Set(); nv.lastMid = 0; nv.midK = -1; nv.zeroSince = 0; nv.stopMinV = v;
+        nv.src = "gps";
+        return { kind: "stop", k: sg2.k + 1, src: "gps" };
+      }
+    } else nv.zeroSince = 0;
     nv.src = "gps";
-    return { kind: "run", k: sg2.k, D, v, t: (Date.now() - sg2.depAt) / 1000, src: "gps" };
+    return { kind: "run", k: sg2.k, D, v, baseV: sg2.baseV || 0, t: (Date.now() - sg2.depAt) / 1000, src: "gps" };
   }
 
   function phaseOf(loc) {
@@ -821,9 +838,10 @@
       const slow = v * 3.6 <= MID_KMH;
       if (loc.D <= 45 || (loc.D <= MID_DIST && slow && nv.spoken.has("pfend:" + loc.k) && !nv.speaking)) { nv.midK = loc.k; return "mid"; }
       if (loc.D <= 130) return "pfend";
-      if (!spokenDepart && loc.t <= 30) return "depart";
+      const rose = v * 3.6 >= (loc.baseV || 0) * 3.6 + 10; // 発車時点の速度から10km/h上がったか
+      if (!spokenDepart && rose) return "depart";
       if (loc.D <= brakeD) return "brake";
-      return loc.t <= 30 ? "depart" : "cruise";
+      return rose ? "depart" : "cruise";
     }
     const brakeAt = Math.min(30, loc.dur * 0.4), pfAt = Math.min(12, loc.dur * 0.2), midAt = Math.min(5, loc.dur * 0.08);
     if (loc.R <= midAt) return "mid";
