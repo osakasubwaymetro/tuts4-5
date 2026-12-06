@@ -1,4 +1,7 @@
-// version: 1.55.0
+// version: 1.56.0
+// 1.56.0: 乗り換え判定（computeTransferHint）に同駅ボーナスを追加。降車駅が次の乗車駅と名前一致で完全に同じ駅なら +30 点（徒歩連絡の別名駅一致は対象外）。
+//         これで緩急接続（同じ駅・同じ路線で普通⇔急行に乗り換え）が 25（同路線）+30（同駅）+15（間隔が短い）+10（同じ旅）= 最大80点で閾値70点に届き、光るようになった。
+//         間隔が240分を超える同駅での再乗車は -40 が効いて最大でも光らない。路線が違う乗り換えは従来どおり +70 で即確定する配分のまま。
 // 1.55.0: 降車駅の乗り換え判定（computeTransferHint）の「降車駅＝次の乗車駅」に、名前一致に加えて「次の乗車駅の乗換候補（徒歩で乗り換えられる別名の駅）に降車駅が含まれる」場合も一致とみなす。
 //         乗換候補は linemap の乗換ボタン（linemap 1.18.0〜）と同じ仕組み（HeartRails Express で駅名から位置を特定→800m以内の駅を駅マスタの路線に当てはめる）で求め、
 //         結果は linemap と同じ端末キャッシュ（tuts4_xfer_v2）に保存・共有する。次の乗車駅1件だけを、index を開いた時と乗車投稿の直後に先読みするので、選択画面の描画は同期のまま。
@@ -2865,12 +2868,14 @@ function computeTransferHint(prev, alightStation) {
     if (isNaN(tPrev) || isNaN(tNext) || tNext <= tPrev) return out; // 同じ乗車（手動で開いた）や古い投稿は手がかりにしない
     // 降車駅＝次の乗車駅。名前の一致に加えて、徒歩で乗り換えられる別名の駅（次の乗車駅の乗換候補）も同じ扱い。候補が取れていなければ名前一致だけ
     let walkAlias = false;
-    if (!isStationNameMatch(alightStation, next.station)) {
+    const exactMatch = isStationNameMatch(alightStation, next.station);
+    if (!exactMatch) {
       const hits = xfGet(next.route, next.station);
       walkAlias = !!hits && hits.some(h => isStationNameMatch(h.name, alightStation));
       if (!walkAlias) return out; // 次の乗車駅と別の駅で降りたなら、乗り換えとは言えない
     }
     out.score += next.route !== prev.route ? 70 : 25;
+    if (exactMatch) { out.score += 30; out.reasons.push("降車駅が次の乗車駅と完全に同じ駅"); }
     out.reasons.push(next.route !== prev.route ? (walkAlias ? "次の乗車駅の乗換駅で降り、路線が違う" : "次の乗車駅で降り、路線が違う") : "次の乗車駅で降りた（同じ路線）");
     const routesHere = new Set((allstationData || []).filter(x => !isViaEntry(x["駅名"]) && isStationNameMatch(x["駅名"], alightStation)).map(x => x["路線"]));
     if (routesHere.size >= 2) { out.score += 10; out.reasons.push("他路線と接続する駅"); }
