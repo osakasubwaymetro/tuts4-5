@@ -1,4 +1,6 @@
-// version: 1.56.0
+// version: 1.57.0
+// 1.57.0: 「過去の乗車記録から選ぶ」の併結候補の表示で、種別＋行先が前後とも同じ場合は1つに畳む（従来は「快速急行神戸三宮行き + 快速急行神戸三宮行き」のように重複表示していた）。
+//         運番の「 + 」表記は従来どおり両方出す。種別・行先が違う併結（分割運用など）は従来どおり両方表示する。
 // 1.56.0: 乗り換え判定（computeTransferHint）に同駅ボーナスを追加。降車駅が次の乗車駅と名前一致で完全に同じ駅なら +30 点（徒歩連絡の別名駅一致は対象外）。
 //         これで緩急接続（同じ駅・同じ路線で普通⇔急行に乗り換え）が 25（同路線）+30（同駅）+15（間隔が短い）+10（同じ旅）= 最大80点で閾値70点に届き、光るようになった。
 //         間隔が240分を超える同駅での再乗車は -40 が効いて最大でも光らない。路線が違う乗り換えは従来どおり +70 で即確定する配分のまま。
@@ -2240,7 +2242,7 @@ function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
 
       if (c.isDiagram) {
         const dest = c.coupled
-          ? c.coupled.map(m => `${m.type || ""}${m.bound}行き`).join(" + ")
+          ? [...new Set(c.coupled.map(m => `${m.type || ""}${m.bound}行き`))].join(" + ")
           : (c.bound ? `${c.type || ""}${c.bound}行き` : "");
         const mainLabel = `${c.isExtra ? "臨時 " : ""}${timeLabel} ${dest}`.trim();
         item.style.display = "flex";
