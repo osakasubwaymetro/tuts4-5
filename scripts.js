@@ -1,4 +1,6 @@
-// version: 1.57.0
+// version: 1.58.0
+// 1.58.0: ダイヤ候補（併結）を選んだ時、種別・行先が全部同じ併結は「併結○号車」のブロックを増やさず、連結編成数だけを併結の数に合わせる。
+//         従来は同じ種別・行先のブロックが増えて、投稿にも「快速急行/快速急行」「神戸三宮/神戸三宮」と重複して記録されていた。種別・行先が違う併結（分割運用）は従来どおりブロックを分ける。
 // 1.57.0: 「過去の乗車記録から選ぶ」の併結候補の表示で、種別＋行先が前後とも同じ場合は1つに畳む（従来は「快速急行神戸三宮行き + 快速急行神戸三宮行き」のように重複表示していた）。
 //         運番の「 + 」表記は従来どおり両方出す。種別・行先が違う併結（分割運用など）は従来どおり両方表示する。
 // 1.56.0: 乗り換え判定（computeTransferHint）に同駅ボーナスを追加。降車駅が次の乗車駅と名前一致で完全に同じ駅なら +30 点（徒歩連絡の別名駅一致は対象外）。
@@ -2373,17 +2375,25 @@ function applyHistoryCandidate(c) {
     const extraEl = document.getElementById("isExtraTrain");
     if (extraEl) extraEl.checked = !!c.isExtra;
 
-    // 併結：1号車ぶんを最初のブロックに、2つ目以降は併結のブロックを増やして入れる
+    // 併結：種別・行先が違うぶんだけブロックを分ける。全部同じならブロックは1つで、連結編成数だけを併結の数にする
     if (c.coupled && c.coupled.length >= 2) {
       resetRideBlocksToOne();
-      for (let i = 1; i < c.coupled.length; i++) addCoupling();
+      const uniq = [];
+      c.coupled.forEach(m => {
+        if (!uniq.some(u => (u.type || "") === (m.type || "") && u.bound === m.bound)) uniq.push(m);
+      });
+      for (let i = 1; i < uniq.length; i++) addCoupling();
       const blocks = document.querySelectorAll("#rideBlocks .ride-block");
-      c.coupled.forEach((m, i) => {
+      uniq.forEach((m, i) => {
         const blk = blocks[i]; if (!blk) return;
         const ts = blk.querySelector(".sujitype-select"), bs = blk.querySelector(".bound-select");
         if (ts) { ts.value = m.type || ""; ts.dispatchEvent(new Event("change", { bubbles: true })); }
         if (bs) { bs.value = m.bound; bs.dispatchEvent(new Event("change", { bubbles: true })); }
       });
+      if (uniq.length < c.coupled.length) {
+        _formCountTouched = true; // ブロック数への自動同期で上書きされないようにする
+        setFormCount(c.coupled.length);
+      }
       closeHistoryModal();
       return;
     }
