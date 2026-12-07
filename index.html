@@ -10,7 +10,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>新規投稿</title>
-  <!-- version: 1.29.0 -->
+  <!-- version: 1.30.0 -->
+  <!-- 1.30.0: scripts.js 1.59.0（過去の乗車記録から選ぶ：種別を枠付きチップで表示。.sj-chip のCSSを追加） -->
   <!-- 1.29.0: scripts.js 1.58.1（過去の乗車記録から選ぶ：併結候補の運番表示の重複を1つにまとめる） -->
   <!-- 1.28.0: scripts.js 1.58.0（種別・行先が同じ併結はブロックを増やさず連結編成数だけ合わせる） -->
   <!-- 1.27.0: scripts.js 1.57.0（併結候補の種別＋行先が同じ場合の重複表示を畳む） -->
@@ -530,6 +531,17 @@
       color: #004C97;
       border-color: #004C97;
     }
+    /* 種別チップ（過去の乗車記録から選ぶ。trainpos 1.36.0 の種別チップと同じ見た目。色は scripts.js が sujitype のカラーコードで付ける） */
+    .sj-chip {
+      display: inline-block;
+      border: 1px solid currentColor;
+      border-radius: 3px;
+      padding: 0 5px;
+      margin-right: 4px;
+      font-size: 0.82em;
+      line-height: 1.5;
+      vertical-align: 1px;
+    }
     .modal-loading {
       color: #888;
       font-size: 14px;
@@ -942,7 +954,7 @@
 <script src="idbcache.js?v=1.0.0"></script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="scripts.js?v=1.58.1"></script>
+<script src="scripts.js?v=1.59.0"></script>
 <script>
   const username = checkLogin();
 

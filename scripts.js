@@ -1,4 +1,7 @@
-// version: 1.58.1
+// version: 1.59.0
+// 1.59.0: 「過去の乗車記録から選ぶ」ピッカー（renderHistoryPopupList。ダイヤ候補・乗車記録・ショートカットの全部）の種別を、trainpos 1.36.0 と同じ四角い枠付きのチップ表示にした。
+//         背景色は sujitype タブの「カラーコード」列（路線，種別 → #RRGGBB。#RGB の3桁も可）、文字は背景の明るさで白／黒。回送・臨時・団体は色指定にかかわらず赤（#d32f2f）。色が無い種別は枠だけのチップ。
+//         併結候補は、種別・行先が違うものそれぞれの種別をチップにする（行先表示の畳み込み 1.57.0、運番表示の畳み込み 1.58.1 はそのまま）。表示だけの修正で、候補の絞り込み・併結の判定・走行位置図（trainpos）には影響しない。
 // 1.58.1: 「過去の乗車記録から選ぶ」の併結候補の運番表示（右側の「運番○○ + 運番○○」）で、同じ運番が重複して並ぶ（例: 近鉄奈良0616 が5回）のを、同じ運番は1回だけにまとめるようにした。
 //         同じ候補（同じ列車）の中だけで運番の文字列が完全一致するものを畳む表示だけの修正。種別・行先の表示（1.57.0）、併結の判定・併結ブロックの追加、走行位置図（trainpos）の判定には影響しない。
 // 1.58.0: ダイヤ候補（併結）を選んだ時、種別・行先が全部同じ併結は「併結○号車」のブロックを増やさず、連結編成数だけを併結の数に合わせる。
@@ -2232,6 +2235,35 @@ function mergeCoupledDiagram(list) {
   return out;
 }
 
+// 種別チップ（trainpos 1.36.0 と同じ見た目）。色: 回送・臨時・団体は赤、それ以外は sujitype タブの「カラーコード」列（路線，種別）、無ければ枠だけ
+const SJ_RED_TYPES = ["回送", "臨時", "団体"];
+function sjEsc(v) { return String(v == null ? "" : v).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch])); }
+function sujitypeColor(routeVal, type) {
+  const t = String(type || "").trim();
+  if (!t) return "";
+  if (SJ_RED_TYPES.includes(t)) return "#d32f2f";
+  const row = (allsujitypeData || []).find(r => String(r["路線"] || "").trim() === routeVal && String(r["種別"] || "").trim() === t);
+  let c = row ? String(row["カラーコード"] || "").trim() : "";
+  if (/^#[0-9a-f]{3}$/i.test(c)) c = "#" + c.slice(1).split("").map(x => x + x).join("");
+  return /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : "";
+}
+function sujitypeChipHtml(routeVal, type) {
+  const t = String(type || "").trim();
+  if (!t) return "";
+  const c = sujitypeColor(routeVal, t);
+  let style = "";
+  if (c) {
+    const r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
+    const fg = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? "#111" : "#fff";
+    style = ` style="background:${c};color:${fg};border-color:${c}"`;
+  }
+  return `<span class="sj-chip"${style}>${sjEsc(t)}</span>`;
+}
+// 「種別チップ＋行先行き」（行先が無ければ種別だけ）
+function sujitypeBoundHtml(routeVal, type, bound) {
+  return sujitypeChipHtml(routeVal, type) + (bound ? sjEsc(bound) + "行き" : "");
+}
+
 function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
   const list = document.getElementById("historyModalList");
   list.innerHTML = "";
@@ -2245,9 +2277,11 @@ function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
       const timeLabel = formatHM(c.time);
 
       if (c.isDiagram) {
-        const dest = c.coupled
-          ? [...new Set(c.coupled.map(m => `${m.type || ""}${m.bound}行き`))].join(" + ")
-          : (c.bound ? `${c.type || ""}${c.bound}行き` : "");
+        // 種別・行先が同じ併結は1つに畳む（1.57.0）。種別は枠付きチップで表示（1.59.0）
+        const destParts = c.coupled
+          ? [...new Map(c.coupled.map(m => [`${m.type || ""}|${m.bound}`, sujitypeBoundHtml(routeVal, m.type, m.bound)])).values()]
+          : (c.bound ? [sujitypeBoundHtml(routeVal, c.type, c.bound)] : []);
+        const dest = destParts.join(" + ");
         const mainLabel = `${c.isExtra ? "臨時 " : ""}${timeLabel} ${dest}`.trim();
         item.style.display = "flex";
         item.style.justifyContent = "space-between";
@@ -2258,9 +2292,9 @@ function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
           <span style="color:#999; font-size:12px; white-space:nowrap;">${c.coupled ? [...new Set(c.coupled.map(m => `運番${m.unban}`))].join(" + ") : (c.trainNumber ? `${c.trainNumber}(運番${c.unban})` : `運番${c.unban}`)}</span>
         `;
       } else {
-        const dest = c.type ? `${c.type}${c.bound}行き` : `${c.bound}行き`;
-        item.textContent = c.isShortcut
-          ? `📌 ${c.shortcutTime ? c.shortcutTime + " " : ""}${dest}（${c.shortcutName}）`
+        const dest = sujitypeBoundHtml(routeVal, c.type, c.bound || "") || (c.bound ? sjEsc(c.bound) + "行き" : "");
+        item.innerHTML = c.isShortcut
+          ? `📌 ${c.shortcutTime ? sjEsc(c.shortcutTime) + " " : ""}${dest}（${sjEsc(c.shortcutName)}）`
           : (timeLabel ? `${timeLabel} ${dest}` : dest);
       }
       item.onclick = () => applyHistoryCandidate(c);
