@@ -1,4 +1,6 @@
-// version: 1.58.0
+// version: 1.58.1
+// 1.58.1: 「過去の乗車記録から選ぶ」の併結候補の運番表示（右側の「運番○○ + 運番○○」）で、同じ運番が重複して並ぶ（例: 近鉄奈良0616 が5回）のを、同じ運番は1回だけにまとめるようにした。
+//         同じ候補（同じ列車）の中だけで運番の文字列が完全一致するものを畳む表示だけの修正。種別・行先の表示（1.57.0）、併結の判定・併結ブロックの追加、走行位置図（trainpos）の判定には影響しない。
 // 1.58.0: ダイヤ候補（併結）を選んだ時、種別・行先が全部同じ併結は「併結○号車」のブロックを増やさず、連結編成数だけを併結の数に合わせる。
 //         従来は同じ種別・行先のブロックが増えて、投稿にも「快速急行/快速急行」「神戸三宮/神戸三宮」と重複して記録されていた。種別・行先が違う併結（分割運用）は従来どおりブロックを分ける。
 // 1.57.0: 「過去の乗車記録から選ぶ」の併結候補の表示で、種別＋行先が前後とも同じ場合は1つに畳む（従来は「快速急行神戸三宮行き + 快速急行神戸三宮行き」のように重複表示していた）。
@@ -2253,7 +2255,7 @@ function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
         item.style.gap = "8px";
         item.innerHTML = `
           <span>${mainLabel}</span>
-          <span style="color:#999; font-size:12px; white-space:nowrap;">${c.coupled ? c.coupled.map(m => `運番${m.unban}`).join(" + ") : (c.trainNumber ? `${c.trainNumber}(運番${c.unban})` : `運番${c.unban}`)}</span>
+          <span style="color:#999; font-size:12px; white-space:nowrap;">${c.coupled ? [...new Set(c.coupled.map(m => `運番${m.unban}`))].join(" + ") : (c.trainNumber ? `${c.trainNumber}(運番${c.unban})` : `運番${c.unban}`)}</span>
         `;
       } else {
         const dest = c.type ? `${c.type}${c.bound}行き` : `${c.bound}行き`;
