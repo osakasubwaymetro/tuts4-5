@@ -1,4 +1,10 @@
-// dayrule.js v1.1.0
+// dayrule.js v1.2.0
+// 1.2.0: 路線×日付ごとの「ダイヤ上書き」に対応（dia_admin の日別ダイヤ上書きで設定。Worker の day-overrides.json）。
+//        setOverrides({"会社|路線":{"YYYY-MM-DD":"weekday"|"holiday"|"dia:ダイヤ名"}}) で表を入れる（diagram_static.js が自動で入れる）。
+//        matches(rule, date, holidaySet, ctx) と isHolidayType(date, holidaySet, ctx) に、省略可の第4/第3引数 ctx={company, route} を追加。
+//        ctx を渡すと、その路線・その日が weekday/holiday に上書きされていれば、曜日区分の「平日」「土休日」系の判定を上書きに従わせる
+//        （曜日・特定の日・期間・祝の指定はそのまま）。ctx を渡さない呼び出しは従来どおり。
+//        新しく overrideOf(ctx, date)（"weekday"|"holiday"|"dia:名前"|null）, overrideKind(ctx, date)（weekday/holiday か null）, overrideDia(ctx, date)（臨時ダイヤ名か null）を公開。
 // 1.1.0: 「1/17,24,31 2/7,14」のように、月日のあとに日だけを並べて書けるようにした（空白・カンマで区切る）。「1/17~24」のように範囲の終わりの月を省略するのもOK
 // ダイヤ一覧の「曜日区分」を細かく指定できるようにする共通の判定。
 // 書き方（カンマ「,」「、」か改行で区切って、どれか1つ当てはまれば運転）:
@@ -19,10 +25,31 @@
   const HOLIDAY_WORDS = new Set(["土休日", "土日祝", "土日休", "休日", "土日", "日祝", "土休", "土曜休日"]);
   const ALL_WORDS = new Set(["毎日", "全日", "終日", "両方", "both"]);
   const parsedCache = new Map();
+  const kindCache = new Map();
 
   const pad = n => String(n).padStart(2, "0");
   const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  function isHolidayType(d, holidaySet) {
+  // ---- 路線×日付のダイヤ上書き ----
+  let OV = {};
+  function setOverrides(o) { OV = o && typeof o === "object" && !Array.isArray(o) ? o : {}; kindCache.clear(); }
+  // ctx={company, route}。キーは「会社|路線」。会社が合わない／無い時は、同じ路線名のキーが1つだけならそれを使う
+  function ovTable(ctx) {
+    if (!ctx || !ctx.route) return null;
+    const rt = String(ctx.route), co = String(ctx.company || "");
+    if (OV[co + "|" + rt]) return OV[co + "|" + rt];
+    let hit = null, n = 0;
+    for (const k of Object.keys(OV)) { if (k.slice(k.indexOf("|") + 1) === rt) { hit = OV[k]; n++; } }
+    return n === 1 ? hit : null;
+  }
+  function overrideOf(ctx, date) {
+    const t = ovTable(ctx);
+    const v = t && t[dateKey(date)];
+    return v === "weekday" || v === "holiday" || (typeof v === "string" && v.startsWith("dia:") && v.length > 4) ? v : null;
+  }
+  function overrideKind(ctx, date) { const v = overrideOf(ctx, date); return v === "weekday" || v === "holiday" ? v : null; }
+  function overrideDia(ctx, date) { const v = overrideOf(ctx, date); return v && v.startsWith("dia:") ? v.slice(4) : null; }
+  function isHolidayType(d, holidaySet, ctx) {
+    if (ctx) { const o = overrideKind(ctx, d); if (o) return o === "holiday"; }
     const w = d.getDay();
     return w === 0 || w === 6 || !!(holidaySet && holidaySet.has(dateKey(d)));
   }
@@ -83,12 +110,12 @@
   }
 
   const num = (y, m, d) => y * 10000 + m * 100 + d;
-  function matchOne(t, date, hol) {
+  function matchOne(t, date, hol, ctx) {
     const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate();
     switch (t.kind) {
       case "all": return true;
-      case "weekday": return !isHolidayType(date, hol);
-      case "holiday": return isHolidayType(date, hol);
+      case "weekday": return !isHolidayType(date, hol, ctx);
+      case "holiday": return isHolidayType(date, hol, ctx);
       case "pubhol": return !!(hol && hol.has(dateKey(date)));
       case "dow": return t.set.has(date.getDay());
       case "date": return t.d.y != null ? num(t.d.y, t.d.m, t.d.d) === num(y, m, d) : (t.d.m === m && t.d.d === d);
@@ -108,16 +135,15 @@
     }
   }
   // その日（運行日）にこの曜日区分の列車が運転するか
-  function matches(rule, date, holidaySet) {
+  function matches(rule, date, holidaySet, ctx) {
     const toks = parseRule(rule);
     if (!toks.length) return true;
     const pos = toks.filter(t => !t.neg), neg = toks.filter(t => t.neg);
-    const okPos = pos.length ? pos.some(t => matchOne(t, date, holidaySet)) : true;
-    return okPos && !neg.some(t => matchOne(t, date, holidaySet));
+    const okPos = pos.length ? pos.some(t => matchOne(t, date, holidaySet, ctx)) : true;
+    return okPos && !neg.some(t => matchOne(t, date, holidaySet, ctx));
   }
 
   // 前後約1年を調べて、平日ダイヤの日／休日ダイヤの日のどちらに運転するかを返す（時刻表・集計用）
-  const kindCache = new Map();
   let kindCacheHol = null;
   function labels(rule, holidaySet) {
     if (kindCacheHol !== holidaySet) { kindCache.clear(); kindCacheHol = holidaySet; }
@@ -143,5 +169,5 @@
     return l.weekday && l.holiday ? "both" : l.weekday ? "weekday" : l.holiday ? "holiday" : "none";
   }
 
-  window.DayRule = { matches, labels, kind, serviceDate, isHolidayType, parse: parseRule };
+  window.DayRule = { matches, labels, kind, serviceDate, isHolidayType, parse: parseRule, setOverrides, overrideOf, overrideKind, overrideDia };
 })();

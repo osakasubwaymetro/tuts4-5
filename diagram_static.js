@@ -1,5 +1,10 @@
 // diagram_static.js
-// version: 1.4.0
+// version: 1.5.0
+// 1.5.0: 路線×日付のダイヤ上書き（day-overrides.json）を読む。getOverrides()/loadOverrides() を公開。Worker（GET /day-overrides.json、公開）を先に、
+//        だめなら pages.dev、それもだめなら前回取れた控え（localStorage）を使い、取れたら DayRule.setOverrides() に入れる。
+//        ページ読み込みと同時に取り始め、routeList は上書きの取得（最大4秒）を待ってから返す＝ダイヤを組む前に上書きが入っている状態になる。
+//        上書きで dia:名前 を指定した日は、その臨時ダイヤが（索引の運転日に入っていなくても）読まれる（diasFor）。
+//        形は {"会社|路線":{"YYYY-MM-DD":"weekday"|"holiday"|"dia:名前"}}（{"overrides":{…}} で包まれていても読める）。
 // 1.4.0: 同名路線の全会社ファイルを合体。routeList(会社, 路線) は、同じ路線名のファイルが複数の会社にある時、全会社のダイヤを1つの一覧にして返す
 //        （返す配列に merged=true を付ける。会社ごとに臨時列車・臨時ダイヤ・スプシ臨時を足す。同名路線が1社だけなら従来どおり）。
 //        シートのキーは会社込みでも持つ: sheet(ID, 運番, 会社) は会社込みを先に探し、無ければ従来の ID_運番 で返す（会社が違っても ID_運番 がぶつからない）。
@@ -229,8 +234,11 @@
     if (!idx) return null;
     const since = defaultDates()[0];
     const want = dates === "upcoming" ? null : new Set(dates && dates.length ? dates : defaultDates());
+    // ダイヤ上書き（dia:名前）で指定された日は、その臨時ダイヤの運転日（t.dates）に入っていなくても読む
+    const ovNames = new Set();
+    if (want && window.DayRule && DayRule.overrideDia) want.forEach(ds => { const m = String(ds).match(/^(\d{4})-(\d{2})-(\d{2})$/); if (m) { const n = DayRule.overrideDia({ company, route }, new Date(+m[1], +m[2] - 1, +m[3])); if (n) ovNames.add(n); } });
     const hit = idx.trains.filter(t => t && t.file && t.dia && Array.isArray(t.routes) && t.routes.includes(route)
-      && entryCompanyOk(t, company) && entryHitsDates(t, want, since));
+      && entryCompanyOk(t, company) && (entryHitsDates(t, want, since) || ovNames.has(String(t.dia).trim())));
     const out = [];
     await Promise.all(hit.map(async t => {
       const data = await fetchDiaFile(t);
@@ -414,10 +422,54 @@
     return data.list;
   }
 
+  /* ---------- 路線×日付のダイヤ上書き（day-overrides.json） ---------- */
+  const OV_KEY = "tuts4_day_overrides_v1";
+  const OV_WAIT_MS = 4000;
+  let ovP = null, ovData = {};
+  function ovNormalize(j) {
+    const o = j && typeof j === "object" && j.overrides && typeof j.overrides === "object" ? j.overrides : j;
+    const out = {};
+    if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+    Object.keys(o).forEach(k => {
+      const t = o[k]; if (!t || typeof t !== "object") return;
+      const m = {};
+      Object.keys(t).forEach(d => { const v = t[d]; if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (v === "weekday" || v === "holiday" || (typeof v === "string" && v.startsWith("dia:") && v.length > 4))) m[d] = v; });
+      if (Object.keys(m).length) out[k] = m;
+    });
+    return out;
+  }
+  function ovApply(o) { ovData = o; try { if (window.DayRule && DayRule.setOverrides) DayRule.setOverrides(o); } catch (e) { /* ignore */ } }
+  function loadOverrides(force) {
+    if (ovP && !force) return ovP;
+    ovP = (async () => {
+      for (const base of BASES) {
+        try {
+          const ctl = typeof AbortController === "function" ? new AbortController() : null;
+          const timer = ctl ? setTimeout(() => ctl.abort(), 6000) : null;
+          let res; try { res = await fetch(base + "day-overrides.json?t=" + Date.now(), { cache: "no-cache", signal: ctl ? ctl.signal : undefined }); } finally { if (timer) clearTimeout(timer); }
+          if (res.status === 404) { ovApply({}); try { localStorage.removeItem(OV_KEY); } catch (e) { /* ignore */ } return ovData; } // まだ1件も保存されていない
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const o = ovNormalize(await res.json());
+          ovApply(o); try { localStorage.setItem(OV_KEY, JSON.stringify(o)); } catch (e) { /* ignore */ }
+          return ovData;
+        } catch (e) { diagShow(`[DiagramStatic] ダイヤ上書き取得失敗(${hostOf(base)}): ${e && e.message}`); }
+      }
+      try { const c = JSON.parse(localStorage.getItem(OV_KEY) || "null"); if (c) ovApply(ovNormalize(c)); } catch (e) { /* ignore */ }
+      return ovData;
+    })();
+    return ovP;
+  }
+  const ovReady = () => Promise.race([loadOverrides(), new Promise(r => setTimeout(r, OV_WAIT_MS))]);
+  try { const c = JSON.parse(localStorage.getItem(OV_KEY) || "null"); if (c) ovApply(ovNormalize(c)); } catch (e) { /* ignore */ } // まず控えを入れておく（ネットが遅くても前回の上書きが効く）
+  loadOverrides();
+
   window.DiagramStatic = {
+    getOverrides: () => ovData,
+    loadOverrides,
     // opts.date: Date（その日の前日・当日・翌日の臨時列車を足す。省略時は「いま」の運行日）／ opts.upcoming: true（昨日以降に運転日がある臨時列車を全部足す）
     async routeList(company, route, opts) {
       try {
+        await ovReady(); // ダイヤ上書き（DayRule）が入ってからダイヤを返す
         const m = await getManifest();
         const entry = m.files.find(f => f && f.file && f.route === route && (!company || f.company === company));
         if (!entry) return null;

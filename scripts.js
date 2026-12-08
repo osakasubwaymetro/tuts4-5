@@ -1,4 +1,8 @@
-// version: 1.62.0
+// version: 1.63.0
+// 1.63.0: 路線×日付のダイヤ上書き（dia_admin の日別ダイヤ上書き。dayrule.js 1.2.0／diagram_static.js 1.5.0）に対応。
+//         ①isWeekendType(d, holidaySet, ctx) に省略可の ctx={company, route} を追加（上書きが weekday/holiday ならそれに従う）。②乗車駅の候補（getDiagramCandidates）で、
+//         曜日区分の判定に ctx を渡す。上書きが weekday/holiday の日は臨時ダイヤの日にせず（定期のその種別だけ）、dia:名前 の日はその臨時ダイヤ＋その日の臨時列車だけを候補にする。
+//         ③過去の乗車記録から選ぶ候補（buildAndRender）の「今日と同じ種類の日か」の判定も、上書きに従う。上書きの無い日・路線は従来どおり。
 // 1.62.0: 「過去の乗車記録から選ぶ」の候補を1行に収めやすくするため、①行先の「行き」を「行」にした（出町柳行き→出町柳行。併結の「 + 」並びも両方。ダイヤ候補・乗車記録候補・ショートカット候補すべて）、
 //         ②種別チップの余白を詰めた（index.html の .sj-chip。文字の大きさは変えていない）。表示だけの変更で、行先の文字列そのもの・降車駅ダイアログなど他の画面の表示は変えていない。
 // 1.61.0: 「過去の乗車記録から選ぶ」のダイヤ候補の併結まとめ（mergeCoupledDiagram）を、路線マスタ（routeシート）の「貫通」がTRUEの路線では行わないようにした。
@@ -1720,7 +1724,8 @@ function dateKey(d) {
 }
 
 // true = 土日祝（休日ダイヤ）、false = 平日（平日ダイヤ）
-function isWeekendType(d, holidaySet) {
+function isWeekendType(d, holidaySet, ctx) {
+  if (ctx && window.DayRule && DayRule.overrideKind) { const o = DayRule.overrideKind(ctx, d); if (o) return o === "holiday"; }
   const day = d.getDay();
   if (day === 0 || day === 6) return true;
   return holidaySet.has(dateKey(d));
@@ -1893,6 +1898,7 @@ function isFlaggedExtraGeneric(v) {
 // （同じ運用番号のシート内に同じ駅名が複数回出てきてもOK＝折り返しに対応）
 async function getDiagramCandidates(routeVal, boardingStation, todayIsWeekendType, svcDate, holidaySet) {
   const companyVal = document.getElementById("country")?.value || "";
+  const ovCtx = { company: companyVal, route: routeVal }; // 路線×日付のダイヤ上書き（dayrule.js 1.2.0）
   const list = await getDiagramListForRoute(companyVal, routeVal, svcDate);
   const routeRows = list.filter(d => (list.merged || d["会社"] === companyVal) && diagramRowMatchesRoute(d, routeVal)); // 合体表示(merged)の時は同名路線の全会社
   // 臨時ダイヤ（ダイヤ一覧の「臨時ダイヤ名」に値がある行）が運行日に走る路線では、その日は定期（平日・土休日）は走らないので、
@@ -1901,18 +1907,22 @@ async function getDiagramCandidates(routeVal, boardingStation, todayIsWeekendTyp
   const ruleHitRow = d => {
     const dayType = String(d["曜日区分"] || "").trim();
     if (!dayType) return false;
-    return window.DayRule && holidaySet && svcDate ? DayRule.matches(dayType, svcDate, holidaySet) : false;
+    return window.DayRule && holidaySet && svcDate ? DayRule.matches(dayType, svcDate, holidaySet, ovCtx) : false;
   };
+  const ovDia = window.DayRule && DayRule.overrideOf && svcDate ? DayRule.overrideOf(ovCtx, svcDate) : null; // "weekday"|"holiday"|"dia:名前"|null
   const diaNameOf = d => String(d["臨時ダイヤ名"] || "").trim();
   const isTempTrainRow = d => !diaNameOf(d) && /\d{1,2}\s*[\/\-月]\s*\d{1,2}/.test(String(d["曜日区分"] || ""));
-  const activeDiaRows = svcDate ? routeRows.filter(d => diaNameOf(d) && ruleHitRow(d)) : [];
+  const activeDiaRows = !svcDate ? []
+    : ovDia === "weekday" || ovDia === "holiday" ? [] // 平日／土日祝ダイヤに上書きされた日は、臨時ダイヤの日にしない
+    : ovDia ? routeRows.filter(d => diaNameOf(d) === ovDia.slice(4)) // dia:名前 ＝ その臨時ダイヤ（曜日区分に関係なく）
+    : routeRows.filter(d => diaNameOf(d) && ruleHitRow(d));
   const matches = activeDiaRows.length
     ? routeRows.filter(d => activeDiaRows.includes(d) || (isTempTrainRow(d) && ruleHitRow(d)))
     : routeRows.filter(d => {
         if (diaNameOf(d)) return false;
         const dayType = String(d["曜日区分"] || "").trim();
         if (!dayType) return true; // 未指定なら平日・土休日を問わず対象
-        if (window.DayRule && svcDate && holidaySet) return DayRule.matches(dayType, svcDate, holidaySet);
+        if (window.DayRule && svcDate && holidaySet) return DayRule.matches(dayType, svcDate, holidaySet, ovCtx);
         const isHolidayRow = dayType.includes("土") || dayType.includes("休");
         return isHolidayRow === todayIsWeekendType;
       });
@@ -2059,7 +2069,8 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
 
   const holidaySet = await getHolidaySet();
   const svcDate = window.DayRule ? DayRule.serviceDate(getEffectiveNow()) : getEffectiveNow(); // 運行日（0:00〜2:59は前日）
-  const todayIsWeekendType = isWeekendType(svcDate, holidaySet);
+  const ovCtxRides = { company: document.getElementById("country")?.value || "", route: routeVal }; // 路線×日付のダイヤ上書き（dayrule.js 1.2.0）
+  const todayIsWeekendType = isWeekendType(svcDate, holidaySet, ovCtxRides);
 
   // 同じ路線・同じ乗車駅の記録のみを対象にする（ユーザーは問わない）。
   // 「臨時列車」フラグが立っている記録は、定期的な候補として出すのにふさわしくないので除外する
@@ -2093,7 +2104,7 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
           // 直通先（このルート上には無い駅）は、対応するvia_を探して方向を判定する。
           // それも判定できない場合はとりあえず候補に含める
           if (computeMatchesDirection(bIndex, b)) {
-            raw.push({ type: t, bound: b, time, isWeekendType: time ? isWeekendType(time, holidaySet) : null });
+            raw.push({ type: t, bound: b, time, isWeekendType: time ? isWeekendType(time, holidaySet, ovCtxRides) : null });
           }
         });
       });

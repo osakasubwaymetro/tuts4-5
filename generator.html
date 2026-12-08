@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ダイヤJSONジェネレーター v1.18.0</title>
+<title>ダイヤJSONジェネレーター v1.20.0</title>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--sub:#667;--bd:#d5d9df;--ac:#1f6feb;--ng:#c62828;--ok:#2e7d32;--wn:#b26a00}
 @media (prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--tx:#e6e8eb;--sub:#9aa3ad;--bd:#343b44;--ac:#5b9dff;--ng:#ff6b6b;--ok:#6fcf7a;--wn:#f0b050}}
@@ -21,11 +21,25 @@ td input{width:100%;min-width:60px}.brk td{background:#f6f8fb;font-size:12px}.br
 .ok{color:var(--ok)}.ng{color:var(--ng)}.wn{color:var(--wn)}.mut{color:var(--sub);font-size:12px}
 #log{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;max-height:200px;overflow:auto;background:var(--bg);border-radius:6px;padding:6px}
 progress{width:100%}
+.dg{margin-top:8px;border:1px solid var(--bd);border-radius:8px;padding:8px}.dg .bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}.dg button.sub{padding:5px 10px}.dg button.dg-act{background:var(--ac);color:#fff;border-color:var(--ac)}.dg button#dgModeOff.dg-act{background:var(--ng);border-color:var(--ng)}
+.dg-cal{display:flex;gap:10px;flex-wrap:wrap}.dg-month{flex:1 1 210px;min-width:200px}.dg-mh{font-weight:600;text-align:center;margin-bottom:2px}.dg-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}.dg-dw{text-align:center;font-size:11px;color:var(--sub)}
+.dg-d{padding:5px 0;background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:5px;font-size:13px}.dg-d.dg-sun{color:var(--ng)}.dg-d.dg-sat{color:var(--ac)}.dg-d.dg-base{background:rgba(31,111,235,.14)}.dg-d.dg-run{background:var(--ac);color:#fff;border-color:var(--ac)}.dg-d.dg-off{background:var(--ng);color:#fff;border-color:var(--ng)}.dg-dw.dg-sun{color:var(--ng)}.dg-dw.dg-sat{color:var(--ac)}
+.dg-prev{margin-top:6px;font-size:12px}
+#reBack{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20000;display:flex;align-items:center;justify-content:center;padding:12px}#reBack[hidden]{display:none}
+#re{background:var(--card);color:var(--tx);border-radius:12px;padding:14px;max-width:560px;width:100%;max-height:92vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#re h3{margin:0 0 6px;font-size:15px}#re .path{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:6px 0}
+.re-chip{border:1px solid var(--ac);color:var(--ac);border-radius:999px;padding:1px 9px;font-size:12px}.re-arrow{color:var(--sub)}
+.re-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px;max-height:38vh;overflow-y:auto;margin:6px 0;padding:2px}
+.re-st{background:var(--bg);color:var(--tx);border:1px solid var(--bd);padding:6px 6px;font-size:13px;text-align:left}.re-st.in{font-weight:600}
+.re-st.mid{background:rgba(31,111,235,.16)}.re-st.end{background:var(--ac);color:#fff;border-color:var(--ac)}
+.re-rt{background:var(--bg);color:var(--tx);border:1px solid var(--ac);padding:6px 10px;font-size:13px;margin:2px 4px 2px 0}
+#re .btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:10px}
+.mtag{display:inline-block;border-radius:4px;padding:0 5px;font-size:11px;background:var(--wn);color:#fff;margin-right:4px}
 </style>
 </head>
 <body>
 <div class="wrap" id="app">
-<h1>ダイヤJSONジェネレーター <span class="mut" id="verH">v1.18.0</span> <a href="dia_admin.html" class="mut" style="font-size:12px">→ ダイヤ管理ページ</a></h1>
+<h1>ダイヤJSONジェネレーター <span class="mut" id="verH">v1.20.0</span> <a href="dia_admin.html" class="mut" style="font-size:12px">→ ダイヤ管理ページ</a></h1>
 
 <div class="card" id="c1">
   <h2>1. 接続</h2>
@@ -62,6 +76,23 @@ progress{width:100%}
     <div><label>適用開始日</label><input id="dStart"></div>
     <div><label>臨時ダイヤ名(臨時ダイヤの時だけ)</label><input id="dPat"></div>
   </div>
+  <div class="dg" id="dayGen" hidden>
+    <div class="bar">
+      <button type="button" class="sub" id="dgPrevM">◀ 前の3か月</button>
+      <button type="button" class="sub" id="dgToday">今月</button>
+      <button type="button" class="sub" id="dgNextM">次の3か月 ▶</button>
+      <label style="margin:0;display:inline-flex;gap:4px;align-items:center">開始月 <input type="month" id="dgStart"></label>
+    </div>
+    <div class="bar">
+      <button type="button" class="sub dg-act" id="dgModeRun">運転する日を選ぶ</button>
+      <button type="button" class="sub" id="dgModeOff">運休する日を選ぶ</button>
+      <label style="margin:0;display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="dgYear" checked> 年を付ける（付けない＝毎年その月日）</label>
+      <button type="button" class="sub" id="dgReset">選択リセット</button>
+    </div>
+    <div class="dg-cal" id="dgCal"></div>
+    <div class="mut">日をタップで選択（同じモードでもう一度タップすると解除、別のモードでタップすると切り替え）。上の「曜日区分」欄に文字列が入ります。直接書き換えるとカレンダーも変わります。</div>
+    <div class="dg-prev" id="dgPrev"></div>
+  </div>
   <h2 style="margin-top:10px">所定ごとの設定</h2>
   <div class="scroll"><table id="tblGroups"></table></div>
   <h2 style="margin-top:10px">ダイヤ(<span id="nDia"></span>件)</h2>
@@ -87,13 +118,177 @@ progress{width:100%}
 <div class="card"><h2>ログ</h2><div id="log"></div></div>
 
 </div>
+<div id="reBack" hidden><div id="re" role="dialog" aria-modal="true"></div></div>
 <div id="gate" hidden style="padding:40px 16px;text-align:center">このページは運営アカウント専用です。</div>
 <script src="nav.js"></script>
 <script>initNav("JSONジェネレーター");if(localStorage.getItem("username")!=="運営"){document.getElementById("app").hidden=true;document.getElementById("gate").hidden=false;}</script>
 <script src="generator_core.js?v=1.7.0"></script>
+<script src="dayrule.js?v=1.1.0"></script>
+<script>
+/* 曜日区分ジェネレーター(1.19.0): 臨時(#dRinji が TRUE)の時だけ、#dWeekday の下にカレンダーを出す。
+   運転日／運休日をタップで選ぶと、dayrule.js(DayRule)が読める書式の文字列を #dWeekday に自動で入れる。
+   書式: 年なしは「12/30,31 1/1,2」、年付きは月グループごとに YYYY/ を付ける「2026/12/30,31 2027/1/1,2」。
+         運休日は日ごとに「!」、並び順は 基本トークン(平日・土休日など)→運転日→運休日。範囲(~)は出さない（convert_extras.py の parse_dates が展開しないため）。
+   文字列欄を直接書き換えると、カレンダーがその内容で描き直される。 */
+const DayGen=(function(){
+  const g=id=>document.getElementById(id);
+  const DOW="日月火水木金土";
+  const st={items:new Map(),base:[],bad:[],withYear:true,mode:"run",vy:0,vm:0,hol:new Set(),holTried:false,busy:false,inited:false};
+  const pad=n=>String(n).padStart(2,"0");
+  const ek=(y,m,d)=>y+"-"+m+"-"+d;
+  const dkey=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+  function norm(s){return String(s==null?"":s).replace(/[！]/g,"!").replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248)).replace(/[～〜]/g,"~").replace(/[／]/g,"/").replace(/[－‐―]/g,"-").replace(/(\d{4})年/g,"$1/").replace(/(\d{1,2})月(\d{1,2})日?/g,"$1/$2").replace(/\s*~\s*/g,"~");}
+  function inferYear(m,d,ref){ // convert_extras.py の infer_year と同じ: ref-31日より古くない一番近い年
+    const floor=new Date(ref.getFullYear(),ref.getMonth(),ref.getDate()-31);
+    for(const y of [ref.getFullYear()-1,ref.getFullYear(),ref.getFullYear()+1]){const c=new Date(y,m-1,d);if(c.getMonth()===m-1&&c>=floor)return y;}
+    return ref.getFullYear()+1;
+  }
+  function pdate(s){const m=String(s).match(/^(?:(\d{4})[-\/])?(\d{1,2})[-\/](\d{1,2})$/);return m?{y:m[1]?+m[1]:null,m:+m[2],d:+m[3]}:null;}
+  function addItem(map,y,m,d,neg){map.set(ek(y,m,d),{y,m,d,neg});}
+  // 文字列 → 状態（日付・基本トークン・読めないもの）
+  function parse(text){
+    const items=new Map(),base=[],bad=[];let anyYear=false,hasDate=false;
+    const today=new Date();
+    let cy=null,cm=null;
+    const toks=norm(text).split(/[,、，;；\n\r\s]+/).map(x=>x.trim()).filter(Boolean);
+    toks.forEach(x=>{
+      const neg=x.startsWith("!"),body=neg?x.slice(1):x;
+      if(!body)return;
+      const bm=body.match(/^(\d{1,2})$/);
+      if(bm&&cm!=null){hasDate=true;const y=cy!=null?cy:inferYear(cm,+bm[1],today);addItem(items,y,cm,+bm[1],neg);return;}
+      if(body.includes("~")){
+        const [a,b0]=body.split("~");const s=pdate(a);const b=s&&/^\d{1,2}$/.test(b0)?s.m+"/"+b0:b0;const e=pdate(b);
+        if(!s||!e){bad.push(x);return;}
+        hasDate=true;if(s.y!=null||e.y!=null)anyYear=true;
+        const sy=s.y!=null?s.y:(e.y!=null?e.y-((s.m*100+s.d)>(e.m*100+e.d)?1:0):inferYear(s.m,s.d,today));
+        const ey=e.y!=null?e.y:(sy+((e.m*100+e.d)<(s.m*100+s.d)?1:0));
+        const from=new Date(sy,s.m-1,s.d),to=new Date(ey,e.m-1,e.d);
+        for(let c=new Date(from),n=0;c<=to&&n<800;c.setDate(c.getDate()+1),n++)addItem(items,c.getFullYear(),c.getMonth()+1,c.getDate(),neg);
+        cy=e.y;cm=e.m;return;
+      }
+      const dt=pdate(body);
+      if(dt){hasDate=true;if(dt.y!=null)anyYear=true;const y=dt.y!=null?dt.y:inferYear(dt.m,dt.d,today);addItem(items,y,dt.m,dt.d,neg);cy=dt.y;cm=dt.m;return;}
+      // 日付以外: dayrule.js が読めれば基本トークンとして残す（平日・土休日・曜日・祝・毎日など）。読めなければ「読めない書き方」
+      let ok=false;try{const t=window.DayRule&&DayRule.parse(x);ok=!!(t&&t[0]&&t[0].kind!=="bad");}catch(e){}
+      if(ok)base.push(x);else bad.push(x);
+    });
+    return {items,base,bad,anyYear,hasDate};
+  }
+  // 状態 → 文字列
+  function build(){
+    const run=[...st.items.values()].filter(v=>!v.neg).sort((a,b)=>(a.y-b.y)||(a.m-b.m)||(a.d-b.d));
+    const off=[...st.items.values()].filter(v=>v.neg).sort((a,b)=>(a.y-b.y)||(a.m-b.m)||(a.d-b.d));
+    const seen=new Set(),runU=run.filter(v=>{const k=st.withYear?ek(v.y,v.m,v.d):v.m+"/"+v.d+"@"+v.y;return !seen.has(k)&&seen.add(k);});
+    const groups=[];let last=null;
+    runU.forEach(v=>{
+      if(!last||last.y!==v.y||last.m!==v.m){last={y:v.y,m:v.m,ds:[]};groups.push(last);}
+      last.ds.push(v.d);
+    });
+    const gtxt=groups.map(gr=>(st.withYear?gr.y+"/":"")+gr.m+"/"+gr.ds.join(","));
+    const parts=[...st.base];
+    if(gtxt.length)parts.push(gtxt.join(" "));
+    off.forEach(v=>parts.push("!"+(st.withYear?v.y+"/":"")+v.m+"/"+v.d));
+    return parts.join(",");
+  }
+  // その日が選択されているか（年なしの時は月日だけで見る）
+  function find(y,m,d){
+    if(st.withYear)return st.items.has(ek(y,m,d))?[ek(y,m,d)]:[];
+    const r=[];st.items.forEach((v,k)=>{if(v.m===m&&v.d===d)r.push(k);});return r;
+  }
+  function stateOf(y,m,d){const ks=find(y,m,d);if(!ks.length)return "";return st.items.get(ks[0]).neg?"off":"run";}
+  function tap(y,m,d){
+    const want=st.mode==="off";
+    const ks=find(y,m,d);
+    if(ks.length&&st.items.get(ks[0]).neg===want)ks.forEach(k=>st.items.delete(k)); // 同じモードで再タップ＝解除
+    else{ks.forEach(k=>st.items.delete(k));addItem(st.items,y,m,d,want);} // 別モード＝切替／新規
+    writeText();render();
+  }
+  function writeText(){
+    const el=g("dWeekday");st.busy=true;el.value=build();
+    el.dispatchEvent(new Event("input",{bubbles:true})); // 下書き保存にも反映
+    st.busy=false;
+  }
+  function rinjiOn(){return String(g("dRinji").value||"").trim().toUpperCase()==="TRUE";}
+  function hols(){
+    if(!st.holTried){st.holTried=true;
+      fetch("https://holidays-jp.github.io/api/v1/date.json").then(r=>r.json()).then(j=>{st.hol=new Set(Object.keys(j));render();}).catch(()=>{});}
+    return st.hol;
+  }
+  const dayMatches=(text,d)=>{try{return !window.DayRule||DayRule.matches(text,d,hols());}catch(e){return false;}};
+  function monthHtml(y,m){
+    const first=new Date(y,m-1,1),days=new Date(y,m,0).getDate();
+    const text=g("dWeekday").value.trim();
+    let h=`<div class="dg-month"><div class="dg-mh">${y}年${m}月</div><div class="dg-grid">`+[...DOW].map((c,i)=>`<span class="dg-dw${i===0?" dg-sun":i===6?" dg-sat":""}">${c}</span>`).join("");
+    for(let i=0;i<first.getDay();i++)h+="<span></span>";
+    for(let d=1;d<=days;d++){
+      const s=stateOf(y,m,d),w=new Date(y,m-1,d).getDay();
+      const baseHit=!s&&st.base.length&&dayMatches(text,new Date(y,m-1,d));
+      h+=`<button type="button" class="dg-d${s?" dg-"+s:""}${baseHit?" dg-base":""}${w===0?" dg-sun":w===6?" dg-sat":""}" data-y="${y}" data-m="${m}" data-d="${d}">${d}</button>`;
+    }
+    return h+"</div></div>";
+  }
+  function preview(){
+    const text=g("dWeekday").value.trim(),out=[];
+    if(!window.DayRule)return "dayrule.js を読めていないため、プレビューできません";
+    const base=new Date();base.setHours(0,0,0,0);
+    for(let i=0;i<800&&out.length<8;i++){const d=new Date(base.getFullYear(),base.getMonth(),base.getDate()+i);if(dayMatches(text,d))out.push((d.getMonth()+1)+"/"+d.getDate()+"("+DOW[d.getDay()]+")");}
+    let h=text?(out.length?"運転日（直近"+out.length+"件）: "+out.join("　"):"運転日: 見つかりません（今日から約2年先まで）"):"空欄 ＝ 毎日運転";
+    if(st.bad.length)h+=`<br><span class="ng">読めない書き方: ${st.bad.map(x=>String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))).join("　")}</span>`;
+    return h;
+  }
+  function render(){
+    const box=g("dayGen");if(!box)return;
+    const on=rinjiOn();box.hidden=!on;if(!on)return;
+    let y=st.vy,m=st.vm,h="";
+    for(let i=0;i<3;i++){h+=monthHtml(y,m);m++;if(m>12){m=1;y++;}}
+    g("dgCal").innerHTML=h;
+    g("dgStart").value=st.vy+"-"+pad(st.vm);
+    g("dgModeRun").classList.toggle("dg-act",st.mode==="run");g("dgModeOff").classList.toggle("dg-act",st.mode==="off");
+    g("dgYear").checked=st.withYear;
+    g("dgPrev").innerHTML=preview();
+    g("dgCal").querySelectorAll(".dg-d").forEach(b=>{b.onclick=()=>tap(+b.dataset.y,+b.dataset.m,+b.dataset.d);});
+  }
+  function shift(n){let m=st.vm+n,y=st.vy;while(m<1){m+=12;y--;}while(m>12){m-=12;y++;}st.vy=y;st.vm=m;render();}
+  function goToday(){const t=new Date();st.vy=t.getFullYear();st.vm=t.getMonth()+1;}
+  // 文字列欄の今の内容でカレンダーを組み直す（初期表示・直接編集・補足情報の読み込み時）
+  function load(moveView){
+    const p=parse(g("dWeekday").value);
+    st.items=p.items;st.base=p.base;st.bad=p.bad;
+    if(p.hasDate)st.withYear=p.anyYear;
+    else if(!st.inited)st.withYear=true;
+    st.inited=true;
+    if(moveView){
+      const first=[...p.items.values()].sort((a,b)=>(a.y-b.y)||(a.m-b.m)||(a.d-b.d))[0];
+      if(first){st.vy=first.y;st.vm=first.m;}else goToday();
+    }
+    render();
+  }
+  function init(){
+    if(!g("dayGen"))return;
+    goToday();
+    g("dgPrevM").onclick=()=>shift(-3);g("dgNextM").onclick=()=>shift(3);
+    g("dgToday").onclick=()=>{goToday();render();};
+    g("dgStart").onchange=e=>{const m=String(e.target.value).match(/^(\d{4})-(\d{2})$/);if(m){st.vy=+m[1];st.vm=+m[2];render();}};
+    g("dgModeRun").onclick=()=>{st.mode="run";render();};g("dgModeOff").onclick=()=>{st.mode="off";render();};
+    g("dgReset").onclick=()=>{st.items=new Map();writeText();render();};
+    g("dgYear").onchange=e=>{st.withYear=e.target.checked;writeText();render();};
+    g("dWeekday").addEventListener("input",()=>{if(!st.busy)load(false);});
+    g("dRinji").addEventListener("input",()=>{if(rinjiOn())load(true);else render();});
+    g("dRinji").addEventListener("change",()=>{if(rinjiOn())load(true);else render();});
+  }
+  // 補足情報の読み込み・復元で値が入った時に呼ぶ
+  function refresh(){if(!g("dayGen"))return;if(rinjiOn())load(true);else render();}
+  document.addEventListener("DOMContentLoaded",init);
+  return {refresh,init,parse,build,st};
+})();
+</script>
 <script>
 "use strict";
-const VER="1.18.0";document.title="ダイヤJSONジェネレーター v"+VER;document.addEventListener("DOMContentLoaded",()=>{const h=document.getElementById("verH");if(h)h.textContent="v"+VER;});
+/* 1.20.0: プレビューの「列車内訳」の列車ごとに「経路を編集」ボタンを追加。押すと経路を手で組む画面が開く(index の降車駅の選び方と同じ流れ: 路線を選ぶ→駅一覧で駅をタップ→「直通・乗換」で次の路線へ)。
+   手で組んだ経路は、その運用の路線欄(＝保存先の路線)になる。手で組んでいない列車は自動判定の路線を使い、手で組んだ列車は路線欄の再判定(駅名を直した時)でも上書きしない。自動判定の結果は画面に参考として残る。
+   手で組んだ経路は localStorage(gen_manual_routes)に控え、同じ運用を変換し直すと復元する。generator_core.js は変更なし(1.7.0。GenCore.judgeRoutes を読むだけ)。
+   1.19.0: 「3. 補足情報」の曜日区分(#dWeekday)に、カレンダー式のジェネレーターを追加。臨時(#dRinji が TRUE)の時だけ表示。運転日／運休日をタップで選ぶと dayrule.js が読める書式の文字列を自動で入れる（年付きは月ごとに YYYY/、運休は ! を日ごと、範囲 ~ は出さない）。定期（平日／土休日）は今まどおりテキスト入力。dayrule.js 1.1.0 を読み込む */
+const VER="1.20.0";document.title="ダイヤJSONジェネレーター v"+VER;document.addEventListener("DOMContentLoaded",()=>{const h=document.getElementById("verH");if(h)h.textContent="v"+VER;});
 const MASTER_SHEET="1ZooIjdlOwsLZVjQv6KN53h4X2JYUyULYuJTuhbgk95s";
 const ICON_BASE="https://img.elesite-next.com";
 const $=id=>document.getElementById(id);
@@ -209,7 +404,7 @@ $("btnList").onclick=async()=>{
 function setSup(sup){
   S.sup=sup;S.results=[];$("c4").hidden=true;$("c5").hidden=true;
   $("c3").hidden=false;$("patName").textContent=sup.pattern?`(${sup.pattern})`:"";
-  const d=sup.defaults||{};$("dWeekday").value=d.weekday||"";$("dRinji").value=d.rinji||"";$("dStart").value=d.start_date||"";$("dPat").value=d.pattern_name||"";
+  const d=sup.defaults||{};$("dWeekday").value=d.weekday||"";$("dRinji").value=d.rinji||"";$("dStart").value=d.start_date||"";$("dPat").value=d.pattern_name||"";if(window.DayGen)DayGen.refresh(); /* 曜日区分ジェネレーター(1.19.0) */
   $("tblGroups").innerHTML=`<tr><th>所定</th><th>ID接頭辞</th><th>会社</th><th>両数</th></tr>`+sup.groups.map((g,i)=>
     `<tr><td>${esc(g.shotei)}</td><td><input data-g="${i}" data-f="prefix" value="${esc(g.prefix)}"></td><td><input data-g="${i}" data-f="company" autocomplete="off" value="${esc(g.company)}"></td><td><input data-g="${i}" data-f="cars" value="${esc(g.cars)}"></td></tr>`).join("");
   $("nDia").textContent=sup.diagrams.length;
@@ -365,6 +560,7 @@ $("btnConv").onclick=async()=>{
   const isAuto=d=>d.unban===""||(S.autoUb.has(d.unyou_id)&&S.autoUb.get(d.unyou_id)===d.unban);
   const takenBy=new Map();const takenOf=p=>{if(!takenBy.has(p))takenBy.set(p,new Set());return takenBy.get(p);};
   for(const d of targets){if(isAuto(d))continue;const g=sup.groups.find(g=>g.shotei===d.shotei)||{};takenOf(GenCore.resolveFields(d,g,sup.defaults).prefix).add(d.unban);}
+  let restored=0;
   for(const d of targets){
     const g=sup.groups.find(g=>g.shotei===d.shotei)||{};
     const eff=GenCore.resolveFields(d,g,sup.defaults);
@@ -379,9 +575,10 @@ $("btnConv").onclick=async()=>{
       }else log(`警告: 運用ID ${d.unyou_id} の運番が空のままです(時刻表から始発を取れませんでした)。入力欄で入れてください`);
     }
     const at=GenCore.attributeRoutes(trainSt(c),master);
-    S.results.push({d,eff,conv:c,routes:at.routes.join(", "),auto:at.routes.join(", "),unknown:at.unknown,mono:GenCore.monotonicViolations(c.rows)});
+    const res={d,eff,conv:c,routes:at.routes.join(", "),auto:at.routes.join(", "),unknown:at.unknown,mono:GenCore.monotonicViolations(c.rows),manual:{}};
+    S.results.push(res);restored+=mRestore(res); // 手で組んだ経路(前回の控え)を戻す(1.20.0)
   }
-  log(`変換完了: ${S.results.length} ダイヤ`);
+  log(`変換完了: ${S.results.length} ダイヤ`+(restored?`(手で組んだ経路を ${restored} 本復元しました。路線欄はそれに従います)`:""));
   $("btnConv").disabled=false;$("btnStop").disabled=true;
   renderPrev();scanDup();
 };
@@ -409,7 +606,7 @@ function renderPrev(){
   $("c4").hidden=false;$("c5").hidden=false;$("btnSave").disabled=true;$("saveRes").innerHTML="";
   $("tblPrev").innerHTML=`<tr><th>キー</th><th>行数</th><th>確認</th><th>路線(直せます)</th><th>内訳</th></tr>`+S.results.map((r,i)=>{
     const key=`${r.eff.prefix}_${r.d.unban}`;
-    return `<tr><td>${esc(key)}</td><td>${r.conv.rows.length-1}</td><td data-cf="${i}">${confHtml(i)}</td><td><input data-r="${i}" value="${esc(r.routes)}"></td><td><button class="sub sm" data-brk="${i}">${S.brk&&S.brk.has(i)?"閉じる":"列車内訳"}</button></td></tr>`+(S.brk&&S.brk.has(i)?`<tr class="brk"><td colspan="5" data-bb="${i}">${brkHtml(r)}</td></tr>`:"")+(S.cmp.has(i)&&S.dups.has(key)?`<tr class="brk"><td colspan="5">${cmpHtml(i,key)}</td></tr>`:"");}).join("");
+    return `<tr><td>${esc(key)}</td><td>${r.conv.rows.length-1}</td><td data-cf="${i}">${confHtml(i)}</td><td><input data-r="${i}" value="${esc(r.routes)}">${manualCount(r)?`<div class="mut"><span class="mtag">手動 ${manualCount(r)}本</span>自動判定は ${esc(r.auto||"なし")}</div>`:""}</td><td><button class="sub sm" data-brk="${i}">${S.brk&&S.brk.has(i)?"閉じる":"列車内訳"}</button></td></tr>`+(S.brk&&S.brk.has(i)?`<tr class="brk"><td colspan="5" data-bb="${i}">${brkHtml(r)}</td></tr>`:"")+(S.cmp.has(i)&&S.dups.has(key)?`<tr class="brk"><td colspan="5">${cmpHtml(i,key)}</td></tr>`:"");}).join("");
   renderUnk();
 }
 /* 列車内訳(1.12.0): 読み取り専用。判定は GenCore.attributeRoutes と同じ結果(explainRoutes が内部で呼ぶ) */
@@ -509,10 +706,13 @@ function brkHtml(r){
   let h=`<div>判定された路線(路線欄の今の内容から): <b>${esc(x.routes.join(", ")||"なし")}</b>`+(r.routes!==r.auto?` <span class="mut">(自動判定は ${esc(r.auto||"なし")})</span>`:"")+`</div>`;
   if(unused.length)h+=`<div class="wn">路線欄にあるが当たる区間が無い/他の路線で説明済み: ${esc(unused.join(", "))}</div>`;
   if(noMaster.length)h+=`<div class="wn">マスタに無い路線名(判定に使えません): ${esc(noMaster.join(", "))}</div>`;
-  h+=`<table><tr><th>列車番号</th><th>種別</th><th>全体の区間</th><th>判定された路線ごとの区間</th><th>判定外</th></tr>`+x.trains.map(t=>{
+  h+=`<table><tr><th>列車番号</th><th>種別</th><th>全体の区間</th><th>判定された路線ごとの区間</th><th>判定外</th><th>経路</th></tr>`+x.trains.map((t,ti)=>{
     const sp=t.spans.map(s=>`<div class="sp">${esc(s.route)}: ${esc(s.from)} → ${esc(s.to)} <span class="mut">(${s.pairs}区間${s.loose?`・駅を飛ばした区間${s.loose}`:""})</span></div>`).join("")||'<span class="ng">どの路線にも当たらない</span>';
     const ot=t.outside.length?`<span class="wn">判定外: ${esc(t.outside.map(o=>o.station).join("、"))}</span>`:"";
-    return `<tr><td>${esc(t.num)}</td><td>${esc(t.shubetsu)}</td><td class="bt">${esc(t.start)} → ${esc(t.end)}</td><td>${sp}</td><td>${ot}</td></tr>`;}).join("")+`</table>`;
+    const ri=S.results.indexOf(r),mn=r.manual&&r.manual[ti];
+    const bt=ri>=0?`<button type="button" class="sub sm" data-redit="${ri}:${ti}">経路を編集</button>`:"";
+    const mt=mn?`<div class="sp"><span class="mtag">手動</span>${mn.map(s=>esc(reSegTxt(s))).join(" ／ ")}</div>`:"";
+    return `<tr><td>${esc(t.num)}</td><td>${esc(t.shubetsu)}</td><td class="bt">${esc(t.start)} → ${esc(t.end)}</td><td>${sp}</td><td>${ot}</td><td class="bt">${bt}${mt}</td></tr>`;}).join("")+`</table>`;
   const lk=x.links.filter(l=>l.routes.length);
   if(lk.length)h+=`<div class="mut" style="margin-top:4px">列車と列車のつなぎ(前の列車の終着→次の列車の始発)も判定では1区間として数えられます。路線に当たったつなぎ: `+lk.map(l=>`${esc(l.fromTrain)}→${esc(l.toTrain)} ${esc(l.from)}→${esc(l.to)} [${esc(l.routes.join(","))}]`).join(" / ")+`</div>`;
   return h;
@@ -548,10 +748,174 @@ $("unkBox").addEventListener("click",e=>{
     if(!r.unknown.includes(old))continue;
     GenCore.renameStations(r.conv,{[old]:nv});
     const at=GenCore.attributeRoutes(trainSt(r.conv),S.master||{});
-    if(r.routes===r.auto)r.routes=at.routes.join(", ");
+    r.j=null; // 区間ごとの自動判定は取り直す(1.20.0)
+    const handTyped=manualCount(r)?r.routes!==r.manualRoutes:r.routes!==r.auto; // 手で打った路線欄・手で組んだ経路は残す
     r.auto=at.routes.join(", ");r.unknown=at.unknown;
+    if(manualCount(r)){if(!handTyped)applyManual(r);}else if(!handTyped)r.routes=r.auto;
   }
   renderPrev();scanDup();
+});
+
+
+/* ---------- 経路を編集(1.20.0) ----------
+   運用の路線欄(＝保存先の路線)を、列車ごとに手で組んだ経路から作る。index の降車駅の選び方と同じ流れ:
+   路線を選ぶ→その路線の駅一覧で駅をタップ(出発駅は始発駅を自動で入れる)→「直通・乗換」で次の路線へ→…
+   手で組んだ列車(r.manual[列車の番号])は、路線欄の再判定(駅名直し)で上書きしない。手で組まない列車は自動判定(r.j の区間)の路線を使う。
+   手で組んだ経路は localStorage(gen_manual_routes)に控え、同じ運用を変換し直した時に復元する。 */
+const RE={ri:-1,ti:-1,segs:[],hist:[],q:""};
+const reCopy=o=>JSON.parse(JSON.stringify(o));
+const manualCount=r=>r&&r.manual?Object.keys(r.manual).length:0;
+function judgeOf(r){
+  if(!r.j){try{r.j=GenCore.judgeRoutes(trainSt(r.conv),S.master||{});}catch(e){r.j={pairs:[],routes:[]};}}
+  return r.j;
+}
+function autoSpansOfTrain(r,ti){ // 自動判定の、この列車の区間: [{route,from,to}]
+  const out=[];
+  (judgeOf(r).pairs||[]).forEach(p=>{if(p.t!==ti||!p.route)return;let s=out.find(x=>x.route===p.route);if(!s)out.push({route:p.route,from:p.a,to:p.b});else s.to=p.b;});
+  return out;
+}
+function routesFromTrains(r){
+  const out=[];
+  (r.conv.trains||[]).forEach((t,ti)=>{
+    const m=r.manual&&r.manual[ti];
+    const rs=m?m.map(s=>s.route):autoSpansOfTrain(r,ti).map(s=>s.route);
+    rs.forEach(x=>{if(!out.includes(x))out.push(x);});
+  });
+  return out;
+}
+function applyManual(r){
+  if(manualCount(r)){r.routes=routesFromTrains(r).join(", ");r.manualRoutes=r.routes;}
+  else{r.routes=r.auto;r.manualRoutes="";}
+}
+const MK="gen_manual_routes";
+const mLoad=()=>{try{return JSON.parse(lsGet(MK)||"{}")||{};}catch(e){return {};}};
+function mKey(r,ti){const t=r.conv.trains[ti];return `${S.sup?S.sup.rosen_code:""}|${S.sup?S.sup.date:""}|${r.d.unyou_id}|${ti}|${t?t.num:""}`;}
+function mSave(r,ti,segs){
+  const o=mLoad(),k=mKey(r,ti);
+  if(segs)o[k]=segs;else delete o[k];
+  const ks=Object.keys(o);if(ks.length>400)ks.slice(0,ks.length-400).forEach(x=>delete o[x]);
+  lsSet(MK,JSON.stringify(o));
+}
+function mRestore(r){ // 変換し直した時に、控えた手動経路を戻す。戻した本数を返す
+  r.manual={};if(!r.conv.trains)return 0;
+  const o=mLoad();
+  r.conv.trains.forEach((t,ti)=>{const s=o[mKey(r,ti)];if(Array.isArray(s)&&s.length)r.manual[ti]=s;});
+  if(manualCount(r))applyManual(r);
+  return manualCount(r);
+}
+const reList=route=>(S.master||{})[route]||[];
+function reStops(s){
+  const l=reList(s.route),a=l.indexOf(s.from),b=l.indexOf(s.to);
+  if(a<0||b<0)return [];
+  return a<=b?l.slice(a,b+1):l.slice(b,a+1).reverse();
+}
+const reSegTxt=s=>`${s.route} ${s.from}→${s.to}`;
+function syncRouteInputs(){document.querySelectorAll("[data-r]").forEach(x=>{S.results[+x.dataset.r].routes=x.value.trim();});}
+function reOpen(ri,ti){
+  const r=S.results[ri];
+  if(!r||!r.conv.trains||!r.conv.trains[ti]){alert("この列車の経路は編集できません(再変換してください)");return;}
+  if(!S.master){alert("マスタ(路線の駅一覧)を読み込めていません");return;}
+  syncRouteInputs();
+  RE.ri=ri;RE.ti=ti;RE.q="";RE.hist=[];
+  const m=r.manual&&r.manual[ti];
+  RE.segs=m?reCopy(m):[];
+  $("reBack").hidden=false;reRender();
+}
+function reClose(){$("reBack").hidden=true;RE.ri=-1;}
+function rePush(){RE.hist.push(reCopy(RE.segs));}
+function reStartRoute(route){ // 最初の路線を選ぶ。始発駅がその路線にあれば出発駅に自動で入れる
+  const r=S.results[RE.ri],t=r.conv.trains[RE.ti];
+  rePush();
+  RE.segs=[{route,from:reList(route).includes(t.stations[0])?t.stations[0]:null,to:null}];
+  reRender();
+}
+function reTap(i){
+  const last=RE.segs[RE.segs.length-1];if(!last)return;
+  const name=reList(last.route)[i];if(name==null)return;
+  rePush();
+  if(last.from==null)last.from=name;
+  else if(name!==last.from)last.to=name;
+  reRender();
+}
+function reNext(route){
+  const last=RE.segs[RE.segs.length-1];if(!last||last.to==null)return;
+  rePush();RE.segs.push({route,from:last.to,to:null});reRender();
+}
+function reRender(){
+  const r=S.results[RE.ri],t=r.conv.trains[RE.ti],last=RE.segs[RE.segs.length-1],m=S.master||{};
+  const done=RE.segs.length&&last.to!=null;
+  let h=`<h3>経路を編集: ${esc(t.num)} ${esc(t.shubetsu||"")}</h3>`;
+  h+=`<div class="mut">運用 ${esc(r.eff.prefix)}_${esc(r.d.unban)} / 時刻表の停車駅: ${esc(t.stations.join(" → "))}</div>`;
+  const auto=autoSpansOfTrain(r,RE.ti);
+  h+=`<div class="mut">自動判定(参考): ${auto.length?auto.map(s=>esc(reSegTxt(s))).join(" ／ "):"なし"}</div>`;
+  h+=`<div class="path">`+(RE.segs.length?RE.segs.map((s,i)=>`${i?'<span class="re-arrow">→(直通)→</span>':""}<span class="re-chip">${esc(s.route)}: ${esc(s.from||"?")}${s.to!=null?" → "+esc(s.to):""}</span>`).join(""):'<span class="mut">まだ路線を選んでいません</span>')+`</div>`;
+  if(!RE.segs.length){
+    const q=RE.q.trim().toLowerCase(),first=t.stations[0];
+    const names=Object.keys(m);
+    const hit=q?names.filter(n=>n.toLowerCase().includes(q)).slice(0,40):names.filter(n=>m[n].includes(first));
+    h+=`<div class="mut" style="margin-top:6px">① 最初の路線を選びます。${q?"":`始発駅「${esc(first)}」を通る路線を出しています。他の路線は下で探せます。`}</div>`;
+    h+=`<input id="reQ" value="${esc(RE.q)}" placeholder="路線名で探す" style="width:100%;margin:4px 0" autocomplete="off">`;
+    h+=`<div>`+(hit.length?hit.map(n=>`<button type="button" class="re-rt" data-rt="${esc(n)}">${esc(n)}</button>`).join(""):'<span class="mut">見つかりません</span>')+`</div>`;
+  }else{
+    const l=reList(last.route),a=l.indexOf(last.from),b=last.to!=null?l.indexOf(last.to):-1,lo=Math.min(a,b),hi=Math.max(a,b);
+    const inTrain=new Set(t.stations);
+    h+=`<div class="mut">${last.from==null?"出発駅をタップ":last.to==null?"降りる駅(この路線の終わりの駅)をタップ":"終わりの駅を変えるなら、別の駅をタップ。つなぐ場合は下の「直通・乗換」"} ／ ●＝この列車の停車駅</div>`;
+    h+=`<div class="re-list">`+l.map((n,i)=>{
+      const cls=[inTrain.has(n)?"in":"",(i===a||i===b)?"end":(b>=0&&i>lo&&i<hi?"mid":"")].filter(Boolean).join(" ");
+      return `<button type="button" class="re-st ${cls}" data-st="${i}">${inTrain.has(n)?"● ":""}${esc(n)}</button>`;}).join("")+`</div>`;
+    if(done){
+      const nx=Object.keys(m).filter(n=>n!==last.route&&m[n].includes(last.to));
+      h+=`<div class="mut">直通・乗換: 「${esc(last.to)}」から次に続く路線</div><div>`+(nx.length?nx.map(n=>`<button type="button" class="re-rt" data-nx="${esc(n)}">${esc(n)}</button>`).join(""):'<span class="mut">この駅を通る他の路線はありません</span>')+`</div>`;
+    }
+  }
+  if(done){
+    const cov=new Set();RE.segs.forEach(s=>reStops(s).forEach(x=>cov.add(x)));
+    const miss=[...new Set(t.stations.filter(x=>!cov.has(x)))];
+    const w=[];
+    if(RE.segs[0].from!==t.stations[0])w.push(`出発駅が時刻表の始発(${t.stations[0]})と違います`);
+    if(last.to!==t.stations[t.stations.length-1])w.push(`終わりの駅が時刻表の終着(${t.stations[t.stations.length-1]})と違います`);
+    if(miss.length)w.push(`経路に含まれない停車駅: ${miss.join("、")}`);
+    h+=`<div style="margin-top:8px">この列車の路線: <b>${esc([...new Set(RE.segs.map(s=>s.route))].join(", "))}</b></div>`;
+    if(w.length)h+=`<div class="wn">${w.map(esc).join("<br>")}(このまま使うこともできます)</div>`;
+  }
+  h+=`<div class="btns"><button type="button" class="sub" id="reUndo"${RE.hist.length?"":" disabled"}>1つ戻す</button><button type="button" class="sub" id="reReset"${RE.segs.length?"":" disabled"}>最初から</button>`
+    +(r.manual&&r.manual[RE.ti]?`<button type="button" class="sub" id="reAuto">自動判定に戻す</button>`:"")
+    +`<button type="button" class="sub" id="reCancel">閉じる</button><button type="button" id="reOk"${done?"":" disabled"}>この経路を使う</button></div>`;
+  $("re").innerHTML=h;
+}
+function reApply(){
+  const r=S.results[RE.ri],last=RE.segs[RE.segs.length-1];
+  if(!last||last.to==null)return;
+  syncRouteInputs();
+  r.manual=r.manual||{};r.manual[RE.ti]=RE.segs.map(s=>({route:s.route,from:s.from,to:s.to}));
+  mSave(r,RE.ti,r.manual[RE.ti]);applyManual(r);
+  log(`経路を手で設定: ${r.eff.prefix}_${r.d.unban} 列車 ${r.conv.trains[RE.ti].num} → ${RE.segs.map(reSegTxt).join(" / ")}(運用の路線欄: ${r.routes})`);
+  reClose();refreshPrev();scanDup();
+}
+function reAutoBack(){
+  const r=S.results[RE.ri];
+  syncRouteInputs();
+  if(r.manual)delete r.manual[RE.ti];
+  mSave(r,RE.ti,null);applyManual(r);
+  log(`経路を自動判定に戻しました: ${r.eff.prefix}_${r.d.unban} 列車 ${r.conv.trains[RE.ti].num}(運用の路線欄: ${r.routes})`);
+  reClose();refreshPrev();scanDup();
+}
+$("re").addEventListener("click",e=>{
+  const rt=e.target.closest("[data-rt]");if(rt){reStartRoute(rt.dataset.rt);return;}
+  const nx=e.target.closest("[data-nx]");if(nx){reNext(nx.dataset.nx);return;}
+  const st=e.target.closest("[data-st]");if(st){reTap(+st.dataset.st);return;}
+  if(e.target.closest("#reUndo")){const p=RE.hist.pop();if(p){RE.segs=p;reRender();}return;}
+  if(e.target.closest("#reReset")){rePush();RE.segs=[];reRender();return;}
+  if(e.target.closest("#reAuto")){reAutoBack();return;}
+  if(e.target.closest("#reCancel")){reClose();return;}
+  if(e.target.closest("#reOk")){reApply();return;}
+});
+$("re").addEventListener("input",e=>{if(e.target.id==="reQ"){RE.q=e.target.value;const p=e.target.selectionStart;reRender();const q=$("reQ");q.focus();try{q.setSelectionRange(p,p);}catch(x){}}});
+$("reBack").addEventListener("mousedown",e=>{if(e.target===$("reBack"))reClose();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("reBack").hidden)reClose();});
+$("tblPrev").addEventListener("click",e=>{
+  const b=e.target.closest("[data-redit]");if(!b)return;
+  const [ri,ti]=b.dataset.redit.split(":").map(Number);reOpen(ri,ti);
 });
 
 /* ---------- 保存 ---------- */

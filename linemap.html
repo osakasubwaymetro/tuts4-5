@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.40 -->
+<!-- version: 1.33.41 -->
+<!-- 1.33.41: 路線×日付のダイヤ上書き（dia_admin の日別ダイヤ上書き）に対応: dayrule.js 1.2.0／diagram_static.js 1.5.0／trainpos.js 1.46.0 -->
 <!-- 1.33.40: trainpos.js 1.45.0（パターンの「自動」ラベルを見ている日に合わせて切り替え。自動（今日）／自動（平日）／自動（土日祝）／自動（臨時ダイヤ名）） -->
 <!-- 1.33.39: trainnavi.js 1.13.0（発車アナウンスを速度上昇で発動・接近中の速度ゼロ継続で停車確定） -->
 <!-- 1.33.38: trainpos.js 1.44.0（追い越し交点の補正）。pass_estimate.js 1.0.0 を trainpos.js より前に読み込む -->
@@ -667,12 +668,12 @@
 <script src="nav.js"></script>
 <script src="logs.js?v=1.2.1"></script>
 <script src="idbcache.js?v=1.0.0"></script>
-<script src="dayrule.js?v=1.1.0"></script>
+<script src="dayrule.js?v=1.2.0"></script>
 <script src="timetable.js?v=1.22.0"></script>
 <script src="trainnavi.js?v=1.13.0"></script>
-<script src="diagram_static.js?v=1.4.0"></script>
+<script src="diagram_static.js?v=1.5.0"></script>
 <script src="pass_estimate.js?v=1.0.0"></script>
-<script src="trainpos.js?v=1.45.0"></script>
+<script src="trainpos.js?v=1.46.0"></script>
 <script>initNav("乗車路線マップ確認用");</script>
 <script>
 const username = checkLogin();

@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ダイヤ管理</title>
-<!-- version: 1.17.0 -->
+<!-- version: 1.18.0 -->
+<!-- 1.18.0: 「6. 日別ダイヤ上書き（路線×日付）」を追加。路線（会社＋路線）を選び、カレンダー（任意の月に移動可）で日をタップ（複数選択可）→ プルダウンで「所定のまま／平日ダイヤ／土日祝ダイヤ／その路線の臨時ダイヤ名」を選ぶと、その路線のその日のダイヤを上書きできる。
+     所定（全国共通の曜日＋祝日による平日／土日祝）は各日に小さく表示。色: 土日祝ダイヤ＝赤系／平日ダイヤ＝青系／臨時ダイヤ＝ダイヤ名ごとに自動（赤・青と被らない色）／所定のまま＝色なし。
+     保存は Worker の POST /api/day-overrides（全体置き換え。保存直前に最新を取り直し、変えた路線だけ差し替える）、読み込みは GET /day-overrides.json。
+     データ形式 {"会社|路線":{"YYYY-MM-DD":"weekday"|"holiday"|"dia:ダイヤ名"}}。サイト側の反映は dayrule.js 1.2.0／diagram_static.js 1.5.0／scripts.js 1.63.0／trainpos.js 1.46.0 -->
 <!-- 1.17.0: 時刻表グリッドで、行の範囲（表示中の行番号）を指定して「行先」または「種別」を一括で書き換えられるようにした（グリッド上の編集として扱う＝保存フローは従来どおり） -->
 <!-- 1.16.0: 時刻表グリッドでヘッダー行（isHeadRow: 列車番号セル=「列車番号」かつ種別セル=「種別」。先頭の保存用ヘッダー・途中の重複ヘッダーとも）を表示しない。表示だけの変更で、データ・保存形式は従来どおり（非表示の行も保存される）。行番号は表示している行の連番。↑↓は表示されている隣のデータ行と入れ替える -->
 <!-- 1.15.0: 時刻表編集グリッドの「発車時刻」列を、見た目だけ「到着」「発車」の2つの入力ボックスに分割（保存データ・形式は従来どおり: 入力された時刻を上から順に改行でつなぐ）。値が1つだけの行は、その列車の最後の行なら到着、それ以外は発車 -->
@@ -56,6 +60,14 @@ th.stick{position:sticky;top:0;background:var(--card)}
 #dlg h3{margin:0 0 8px;font-size:15px}#dlg .msg{white-space:pre-wrap;margin-bottom:8px}#dlg input{width:100%}
 #dlg .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
 pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace}
+.ovg{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:6px}
+.ovh{text-align:center;font-size:11px;color:var(--sub)}.ovh.su{color:#d33}.ovh.sa{color:#36c}
+.ovc{border:1px solid var(--bd);border-radius:6px;min-height:54px;padding:3px 4px;cursor:pointer;background:var(--bg);color:var(--tx);text-align:left;font:inherit;line-height:1.25;display:block;width:100%;overflow:hidden}
+.ovc.out{opacity:.35}.ovc.sel{outline:3px solid var(--ac);outline-offset:-2px}.ovc.today{border-color:var(--ac);border-width:2px}
+.ovc b{font-size:13px}.ovc.hol b{color:#d33}.ovc.sat b{color:#36c}
+.ovc .ds{display:block;font-size:10px;color:var(--sub);margin-top:1px;word-break:break-all}.ovc .ov{display:block;font-size:11px;font-weight:bold;margin-top:1px;word-break:break-all}
+.ovsw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--bd);vertical-align:-2px;margin:0 2px 0 8px}
+.ovli{display:flex;gap:6px;align-items:center;font-size:12px;padding:2px 0;border-bottom:1px solid var(--bd)}.ovli a{cursor:pointer;color:var(--ac)}
 </style>
 </head>
 <body>
@@ -154,6 +166,34 @@ pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace}
   <div id="saveRes"></div>
 </div>
 
+<div class="card" id="cOv" hidden>
+  <h2>6. 日別ダイヤ上書き（路線×日付） <span class="mut" id="ovCount"></span></h2>
+  <div class="mut" style="margin-bottom:6px">路線ごと・日ごとに、その日に走るダイヤを決めます。上書きしない日は、全国共通の「平日／土日祝」（曜日＋祝日）で決まる所定のダイヤのままです。
+    例: 年末年始の 12/30・12/31・1/2 はカレンダー上は平日ですが、土日祝ダイヤで運転する会社が多いので、その日を「土日祝ダイヤ」に上書きします。</div>
+  <div class="row">
+    <div><label>会社</label><select id="ovComp" style="width:100%"></select></div>
+    <div><label>路線</label><select id="ovRoute" style="width:100%"></select></div>
+  </div>
+  <div id="ovBody" hidden>
+    <div class="row ovnav" style="margin-top:8px;align-items:center">
+      <div style="flex:0 0 auto"><button class="sub sm" id="ovPrev" type="button">◀ 前の月</button> <input id="ovMonth" type="month" style="width:11em"> <button class="sub sm" id="ovNext" type="button">次の月 ▶</button> <button class="sub sm" id="ovToday" type="button">今月</button></div>
+      <div class="mut" style="flex:1 1 200px" id="ovLegend"></div>
+    </div>
+    <div id="ovCal"></div>
+    <div class="bulk" id="ovPanel">
+      <div id="ovSelTxt" class="mut">日をタップして選びます（複数タップで一括。もう一度タップで選択解除）</div>
+      <div class="row" style="margin-top:4px">
+        <div style="flex:1 1 220px"><label>選んだ日のダイヤ</label><select id="ovPick" style="width:100%" disabled></select></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="ovClearSel" type="button">選択解除</button></div>
+      </div>
+    </div>
+    <div id="ovList"></div>
+    <div class="row" style="margin-top:8px">
+      <div style="flex:0 0 auto"><button id="ovSave" type="button" disabled>上書きを保存する</button> <button class="sub" id="ovDiscard" type="button">変更を破棄</button> <button class="sub" id="ovPurge" type="button">過去の日付の設定を削除</button></div>
+    </div>
+    <div id="ovRes" class="mut" style="margin-top:6px"></div>
+  </div>
+</div>
 <div class="card"><h2>ログ</h2><pre id="log" style="max-height:160px;overflow:auto;margin:0"></pre></div>
 </main>
 <div id="dlgBack" hidden><div id="dlg" role="dialog" aria-modal="true"><h3 id="dlgTitle"></h3><div class="msg" id="dlgMsg"></div><div id="dlgFields"></div><div class="btns"><button class="sub" id="dlgCancel">キャンセル</button><button id="dlgOk">OK</button></div></div></div>
@@ -243,7 +283,7 @@ $("btnConn").onclick=async()=>{
   try{S.manifest=await api("/api/manifest");
     $("connMsg").innerHTML=`<span class="ok">接続OK</span> 路線ファイル ${S.manifest.files.length} 件 / generated ${esc(S.manifest.generated)}`;
     const rl=buildRouteList(S.manifest.files);S.comps=rl.comps;S.byComp=rl.by;const comps=S.comps;
-    $("selComp").value=comps.length===1?comps[0]:"";onComp();$("cFile").hidden=false;log("接続OK");loadUsage();}
+    $("selComp").value=comps.length===1?comps[0]:"";onComp();$("cFile").hidden=false;log("接続OK");loadUsage();ovInit();}
   catch(e){$("connMsg").innerHTML=`<span class="ngt">${esc(e.message)}</span>`;log("接続NG: "+e.message);}
 };
 if($("key").value)setTimeout(()=>$("btnConn").click(),0); // 覚えた合言葉があれば自動で接続
@@ -594,7 +634,7 @@ function rebuildRouteList(){
   if(!S.manifest)return;
   const keep=$("selRoute").value;
   const r=buildRouteList(S.manifest.files);S.comps=r.comps;S.byComp=r.by;
-  onComp();
+  onComp();if(OV.ready)ovFillComp();
   if(keep&&[...$("selRoute").options].some(o=>o.value===keep))$("selRoute").value=keep;
 }
 const STATION_URL="https://opensheet.elk.sh/1ZooIjdlOwsLZVjQv6KN53h4X2JYUyULYuJTuhbgk95s/station";
@@ -796,7 +836,175 @@ $("btnSave").onclick=async()=>{
   }
 };
 $("btnDiscard").onclick=async()=>{if(!hasChanges())return;if(!await yes("未保存の変更を全部破棄します。",{ok:"破棄する",danger:true}))return;S.edits={};S.deleted=new Set();renderList();renderChanges();if(S.openKey){if(S.cur.list.some(r=>keyOf(r)===S.openKey))renderSheet();else{S.openKey=null;$("cSheet").hidden=true;}}};
-window.addEventListener("beforeunload",e=>{if(hasChanges()){e.preventDefault();e.returnValue="";}});
+/* ---------- 6. 日別ダイヤ上書き（路線×日付。Worker の POST /api/day-overrides、公開読み取りは GET /day-overrides.json） ---------- */
+// データ: {"会社|路線":{"YYYY-MM-DD":"weekday"|"holiday"|"dia:臨時ダイヤ名"}}。キーの会社は上の「会社」（マスタ route タブの持ち主）。送信は全体置き換え
+const OV={base:{},draft:{},comp:"",route:"",y:0,m:0,sel:new Set(),dias:[],diaFor:"",hol:new Set(),holLoaded:false,ready:false};
+const ovPad=n=>String(n).padStart(2,"0");
+const ovYmd=(y,m,d)=>`${y}-${ovPad(m)}-${ovPad(d)}`;
+const ovKey=()=>OV.comp+"|"+OV.route;
+const OV_DOW="日月火水木金土";
+function ovNorm(j){
+  const o=j&&typeof j==="object"&&j.overrides&&typeof j.overrides==="object"?j.overrides:j, out={};
+  if(!o||typeof o!=="object"||Array.isArray(o))return out;
+  Object.keys(o).forEach(k=>{const t=o[k];if(!t||typeof t!=="object")return;const m={};
+    Object.keys(t).forEach(d=>{const v=t[d];if(/^\d{4}-\d{2}-\d{2}$/.test(d)&&(v==="weekday"||v==="holiday"||(typeof v==="string"&&v.startsWith("dia:")&&v.length>4)))m[d]=v;});
+    if(Object.keys(m).length)out[k]=m;});
+  return out;
+}
+async function ovFetchServer(){
+  const r=await fetch(WORKER_URL+"/day-overrides.json?t="+Date.now(),{cache:"no-cache"});
+  if(r.status===404)return {};
+  if(!r.ok)throw {message:"day-overrides.json を読めません (HTTP "+r.status+")"};
+  return ovNorm(await r.json());
+}
+async function ovLoadHol(){
+  if(OV.holLoaded)return;
+  try{const c=JSON.parse(localStorage.getItem("tuts4_holidays_cache")||"null");
+    if(c&&Array.isArray(c.dates)&&Date.now()-c.fetchedAt<7*864e5){OV.hol=new Set(c.dates);OV.holLoaded=true;return;}}catch(e){}
+  try{const r=await fetch("https://holidays-jp.github.io/api/v1/date.json");const j=await r.json();const dates=Object.keys(j);
+    OV.hol=new Set(dates);OV.holLoaded=true;try{localStorage.setItem("tuts4_holidays_cache",JSON.stringify({fetchedAt:Date.now(),dates}));}catch(e){}}
+  catch(e){OV.hol=new Set();OV.holLoaded=true;log("祝日を取得できませんでした（所定の表示は土日だけで判定します）");}
+}
+const ovDefault=(y,m,d)=>{const w=new Date(y,m-1,d).getDay();return(w===0||w===6||OV.hol.has(ovYmd(y,m,d)))?"holiday":"weekday";};
+const ovShort=n=>String(n).replace(/ダイヤ/g,"").trim()||String(n);
+function ovHue(name){ // 臨時ダイヤの色: 赤(土日祝)・青(平日)と被らない色相を、ダイヤ名の並び(五十音順)の何番目かで割り当てる
+  const HUES=[140,280,40,175,85,315,60,160,260,110];
+  const names=OV.dias.slice().sort((a,b)=>a.localeCompare(b,"ja")),i=Math.max(0,names.indexOf(name));
+  if(i<HUES.length)return HUES[i];
+  let h=(140+i*47)%360;while((h>=335||h<=25)||(h>=195&&h<=245))h=(h+53)%360;return h;
+}
+function ovBg(v){return v==="holiday"?"hsla(0,75%,55%,.28)":v==="weekday"?"hsla(215,80%,55%,.28)":v&&v.startsWith("dia:")?`hsla(${ovHue(v.slice(4))},65%,50%,.30)`:"";}
+const ovDirty=()=>JSON.stringify(ovSorted(OV.draft))!==JSON.stringify(ovSorted(OV.base));
+function ovSorted(o){const r={};Object.keys(o).sort().forEach(k=>{const t={};Object.keys(o[k]).sort().forEach(d=>t[d]=o[k][d]);if(Object.keys(t).length)r[k]=t;});return r;}
+function ovLabel(v){return v==="holiday"?"土日祝ダイヤ":v==="weekday"?"平日ダイヤ":v&&v.startsWith("dia:")?v.slice(4):"所定";}
+
+function ovFillComp(){
+  if(!S.comps||!S.comps.length)return;
+  const cur=$("ovComp").value;
+  $("ovComp").innerHTML=`<option value="">（会社を選ぶ）</option>`+S.comps.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  if(cur&&S.comps.includes(cur))$("ovComp").value=cur;
+  ovFillRoute();
+}
+function ovFillRoute(){
+  const c=$("ovComp").value,fs=(S.byComp&&S.byComp[c])||[],cur=$("ovRoute").value;
+  $("ovRoute").innerHTML=`<option value="">（路線を選ぶ）</option>`+fs.map(f=>`<option value="${esc(f.route)}">${esc(f.route)}</option>`).join("");
+  if(cur&&fs.some(f=>f.route===cur))$("ovRoute").value=cur;
+}
+async function ovInit(){
+  if(OV.ready){ovFillComp();return;}
+  OV.ready=true;$("cOv").hidden=false;ovFillComp();
+  try{OV.base=await ovFetchServer();OV.draft=clone(OV.base);log("日別ダイヤ上書きを読み込み: "+Object.keys(OV.base).length+" 路線");}
+  catch(e){OV.ready=false;$("ovRes").innerHTML=`<span class="ngt">${esc(e.message)}</span>`;log("上書きの読み込み失敗: "+e.message);}
+  ovRenderState();
+}
+// この路線のダイヤ名: 路線ファイル（同名路線の他社ファイルも）の「臨時ダイヤ名」＋臨時ダイヤの個別JSON（extras-index）＋すでに上書きで使っている名前
+async function ovLoadDias(comp,route){
+  const key=comp+"|"+route;if(OV.diaFor===key)return;
+  const names=new Set();
+  try{
+    const files=(S.manifest.files||[]).filter(f=>f.route===route);
+    await Promise.all(files.map(async f=>{try{const d=await api("/api/"+f.file);(d.list||[]).forEach(r=>{const n=String(r["臨時ダイヤ名"]||"").trim();if(n)names.add(n);});}catch(e){log("ダイヤ名の取得失敗: "+f.file+" "+e.message);}}));
+  }catch(e){}
+  try{const r=await fetch(WORKER_URL+"/extras-index.json?t="+Date.now(),{cache:"no-cache"});if(r.ok){const j=await r.json();
+    (j.trains||[]).forEach(t=>{if(t&&t.dia&&Array.isArray(t.routes)&&t.routes.includes(route))names.add(String(t.dia).trim());});}}catch(e){}
+  Object.values(OV.draft[key]||{}).forEach(v=>{if(v.startsWith("dia:"))names.add(v.slice(4));});
+  OV.dias=[...names].filter(Boolean).sort((a,b)=>a.localeCompare(b,"ja"));OV.diaFor=key;
+}
+async function ovChoose(){
+  OV.comp=$("ovComp").value;OV.route=$("ovRoute").value;OV.sel=new Set();
+  if(!OV.comp||!OV.route){$("ovBody").hidden=true;return;}
+  $("ovBody").hidden=false;$("ovRes").textContent="読み込み中…";
+  await Promise.all([ovLoadHol(),ovLoadDias(OV.comp,OV.route)]);
+  if(!OV.y){const n=new Date();OV.y=n.getFullYear();OV.m=n.getMonth()+1;}
+  $("ovRes").textContent="";ovRenderAll();
+}
+function ovRenderAll(){ovRenderLegend();ovRenderCal();ovRenderPanel();ovRenderList();ovRenderState();}
+function ovRenderLegend(){
+  const sw=(bg,t)=>`<span class="ovsw" style="background:${bg}"></span>${esc(t)}`;
+  $("ovLegend").innerHTML=`色: <span class="ovsw" style="background:var(--bg)"></span>所定（上書きなし）${sw(ovBg("weekday"),"平日ダイヤ")}${sw(ovBg("holiday"),"土日祝ダイヤ")}`
+    +OV.dias.map(n=>sw(ovBg("dia:"+n),n)).join("");
+}
+function ovRenderCal(){
+  const {y,m}=OV,tb=OV.draft[ovKey()]||{},first=new Date(y,m-1,1),start=first.getDay(),dim=new Date(y,m,0).getDate();
+  const nt=new Date(Date.now()-3*3600e3),today=ovYmd(nt.getFullYear(),nt.getMonth()+1,nt.getDate());
+  $("ovMonth").value=`${y}-${ovPad(m)}`;
+  let h=[...OV_DOW].map((c,i)=>`<div class="ovh${i===0?" su":i===6?" sa":""}">${c}</div>`).join("");
+  for(let i=0;i<start;i++)h+=`<div></div>`;
+  for(let d=1;d<=dim;d++){
+    const k=ovYmd(y,m,d),w=new Date(y,m-1,d).getDay(),def=ovDefault(y,m,d),v=tb[k]||"";
+    const cls=["ovc",OV.hol.has(k)||w===0?"hol":w===6?"sat":"",OV.sel.has(k)?"sel":"",k===today?"today":""].filter(Boolean).join(" ");
+    const bg=ovBg(v),orphan=v.startsWith("dia:")&&!OV.dias.includes(v.slice(4));
+    h+=`<button type="button" class="${cls}" data-d="${k}" style="${bg?"background:"+bg:""}"><b>${d}</b>`
+      +(v?`<span class="ov">${esc(v==="weekday"?"平日":v==="holiday"?"土日祝":ovShort(v.slice(4)))}${orphan?"？":""}</span><span class="ds">所定:${def==="holiday"?"土日祝":"平日"}</span>`
+         :`<span class="ds">${def==="holiday"?"土日祝":"平日"}</span>`)+`</button>`;
+  }
+  $("ovCal").innerHTML=`<div class="ovg">${h}</div>`;
+}
+function ovRenderPanel(){
+  const sel=[...OV.sel].sort(),pick=$("ovPick");
+  if(!sel.length){$("ovSelTxt").textContent="日をタップして選びます（複数タップで一括。もう一度タップで選択解除）";pick.disabled=true;pick.innerHTML=`<option value="">（日を選ぶと使えます）</option>`;return;}
+  const f=k=>{const[a,b,c]=k.split("-");return `${+b}/${+c}(${OV_DOW[new Date(+a,+b-1,+c).getDay()]})`;};
+  $("ovSelTxt").textContent=`選択中 ${sel.length} 日: ${sel.length>8?sel.slice(0,8).map(f).join("、")+" ほか":sel.map(f).join("、")}`;
+  const tb=OV.draft[ovKey()]||{},cur=new Set(sel.map(k=>tb[k]||"__none"));
+  let o=cur.size>1?`<option value="__multi" selected disabled>（選んで一括で適用）</option>`:"";
+  o+=`<option value="__none">所定のまま（上書きなし）</option><option value="weekday">平日ダイヤ</option><option value="holiday">土日祝ダイヤ</option>`
+    +OV.dias.map(n=>`<option value="dia:${esc(n)}">${esc(n)}</option>`).join("");
+  pick.innerHTML=o;pick.disabled=false;if(cur.size===1)pick.value=[...cur][0];
+}
+function ovRenderList(){
+  const tb=OV.draft[ovKey()]||{},ks=Object.keys(tb).sort();
+  $("ovList").innerHTML=ks.length?`<div class="mut" style="margin-top:8px">この路線の上書き（${ks.length}日）</div>`+ks.map(k=>{
+    const[a,b,c]=k.split("-"),w=OV_DOW[new Date(+a,+b-1,+c).getDay()],ch=OV.base[ovKey()]&&OV.base[ovKey()][k]===tb[k]?"":" <span class='wn'>(未保存)</span>";
+    return `<div class="ovli"><span class="ovsw" style="background:${ovBg(tb[k])};margin:0"></span><a data-go="${k}">${k}(${w})</a> → ${esc(ovLabel(tb[k]))}${ch} <a data-del="${k}" style="margin-left:auto">削除</a></div>`;}).join(""):`<div class="mut" style="margin-top:8px">この路線に上書きはありません（すべて所定のダイヤ）</div>`;
+}
+function ovRenderState(){
+  const n=Object.values(OV.draft).reduce((s,t)=>s+Object.keys(t).length,0);
+  $("ovCount").textContent=`（全路線で ${n} 日分）`;
+  const d=ovDirty();$("ovSave").disabled=!d;
+  if(d)$("ovRes").innerHTML=`<span class="wn">未保存の変更があります</span>`;
+}
+function ovSet(keys,v){
+  const k=ovKey();const tb=OV.draft[k]||(OV.draft[k]={});
+  keys.forEach(d=>{if(!v||v==="__none")delete tb[d];else tb[d]=v;});
+  if(!Object.keys(tb).length)delete OV.draft[k];
+}
+$("ovComp").onchange=()=>{ovFillRoute();ovChoose();};
+$("ovRoute").onchange=ovChoose;
+$("ovPrev").onclick=()=>{OV.m--;if(OV.m<1){OV.m=12;OV.y--;}ovRenderCal();};
+$("ovNext").onclick=()=>{OV.m++;if(OV.m>12){OV.m=1;OV.y++;}ovRenderCal();};
+$("ovToday").onclick=()=>{const n=new Date();OV.y=n.getFullYear();OV.m=n.getMonth()+1;ovRenderCal();};
+$("ovMonth").onchange=e=>{const m=String(e.target.value).match(/^(\d{4})-(\d{2})$/);if(m){OV.y=+m[1];OV.m=+m[2];ovRenderCal();}};
+$("ovCal").addEventListener("click",e=>{const b=e.target.closest("button[data-d]");if(!b)return;const k=b.dataset.d;
+  if(OV.sel.has(k))OV.sel.delete(k);else OV.sel.add(k);ovRenderCal();ovRenderPanel();});
+$("ovClearSel").onclick=()=>{OV.sel=new Set();ovRenderCal();ovRenderPanel();};
+$("ovPick").onchange=e=>{const v=e.target.value;if(v==="__multi"||!OV.sel.size)return;
+  ovSet([...OV.sel],v);OV.sel=new Set();ovRenderAll();};
+$("ovList").addEventListener("click",e=>{
+  const g=e.target.closest("a[data-go]"),x=e.target.closest("a[data-del]");
+  if(g){const[a,b]=g.dataset.go.split("-");OV.y=+a;OV.m=+b;ovRenderCal();}
+  if(x){ovSet([x.dataset.del],"__none");ovRenderAll();}
+});
+$("ovDiscard").onclick=async()=>{if(!ovDirty())return;if(!await yes("未保存の上書きの変更を全部破棄します。",{ok:"破棄する",danger:true}))return;OV.draft=clone(OV.base);OV.sel=new Set();$("ovRes").textContent="";ovRenderAll();};
+$("ovPurge").onclick=async()=>{
+  const nt=new Date(Date.now()-3*3600e3),today=ovYmd(nt.getFullYear(),nt.getMonth()+1,nt.getDate());let n=0;
+  Object.keys(OV.draft).forEach(k=>{Object.keys(OV.draft[k]).forEach(d=>{if(d<today){delete OV.draft[k][d];n++;}});if(!Object.keys(OV.draft[k]).length)delete OV.draft[k];});
+  $("ovRes").innerHTML=n?`<span class="wn">過去の ${n} 日分を一覧から外しました。保存すると反映されます</span>`:`<span class="mut">過去の日付の設定はありません</span>`;ovRenderAll();
+};
+// 保存: 直前にサーバーの最新を取り直し、このセッションで変えた路線だけを差し替えて、全体を送る（他の人が別の路線を保存していても消さない）
+$("ovSave").onclick=async()=>{
+  if(!ovDirty())return;$("ovSave").disabled=true;$("ovRes").textContent="保存中…";
+  try{
+    const latest=await ovFetchServer(),next=clone(latest);
+    const keys=new Set([...Object.keys(OV.base),...Object.keys(OV.draft)]);
+    keys.forEach(k=>{if(JSON.stringify(OV.draft[k]||{})!==JSON.stringify(OV.base[k]||{})){if(OV.draft[k]&&Object.keys(OV.draft[k]).length)next[k]=clone(OV.draft[k]);else delete next[k];}});
+    const out=ovSorted(next);
+    await api("/api/day-overrides",{method:"POST",body:{overrides:out}});
+    OV.base=clone(out);OV.draft=clone(out);
+    $("ovRes").innerHTML=`<span class="ok">保存しました（全路線で ${Object.values(out).reduce((s,t)=>s+Object.keys(t).length,0)} 日分）。サイト側は次に読み込んだ時から反映されます</span>`;log("日別ダイヤ上書きを保存");
+    ovRenderAll();loadUsage();
+  }catch(e){$("ovRes").innerHTML=`<pre class="ngt">${esc(e.message?errTxt(e):String(e))}</pre>`;log("上書きの保存NG: "+e.message);$("ovSave").disabled=false;}
+};
+window.addEventListener("beforeunload",e=>{if(hasChanges()||(OV.ready&&ovDirty())){e.preventDefault();e.returnValue="";}});
 </script>
 </body>
 </html>

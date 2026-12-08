@@ -1,4 +1,8 @@
-// trainpos.js v1.45.0
+// trainpos.js v1.46.0
+// 1.46.0: 路線×日付のダイヤ上書き（dia_admin の日別ダイヤ上書き。dayrule.js 1.2.0／diagram_static.js 1.5.0）に対応。
+//         上書きが weekday/holiday の日は、その日を平日ダイヤ／土日祝ダイヤの日として扱う（isHoliday・曜日区分の「平日」「土休日」判定）。
+//         上書きが dia:名前 の日は、その臨時ダイヤの日として扱う（activeDiasOn に入る＝定期は出さず、その臨時ダイヤ＋その日の臨時列車だけ。自動ラベルもその名前になる）。
+//         上書きの無い日・路線は従来どおり。
 // 1.45.0: パターンのプルダウンの「自動」のラベルを、見ている日に合わせて切り替えるようにした。今日（3:00切り替えの運行日）を見ている時は従来どおり「自動（今日）」。
 //         今日以外の日を見ている時は、その日のダイヤ名から「ダイヤ」を除いたものを入れる（平日なら「自動（平日）」、土日祝なら「自動（土日祝）」、臨時ダイヤの日ならその名前、例:「自動（コミケ臨）」）。
 //         日付（時刻）を変えた時に、refreshPatternOptions で組み直すタイミングで切り替わる。値は auto のまま、ラベルだけの変更。臨時ダイヤの日に自動で dia: に切り替わる動きは変えていない。
@@ -599,7 +603,10 @@
     } catch (e) { st.holidaySet = new Set(); }
     return st.holidaySet;
   }
+  // 路線×日付のダイヤ上書き用の ctx（dayrule.js 1.2.0）
+  function ovCtx() { const c = st.ctx; return c ? { company: c.company || "", route: c.routeVal || "" } : null; }
   function isHoliday(d) {
+    if (window.DayRule && DayRule.overrideKind) { const o = DayRule.overrideKind(ovCtx(), d); if (o) return o === "holiday"; }
     const w = d.getDay();
     return w === 0 || w === 6 || (st.holidaySet && st.holidaySet.has(dateKey(d)));
   }
@@ -1415,7 +1422,7 @@
   // 臨時ダイヤ＝ダイヤ一覧の「臨時ダイヤ名」に値がある行。臨時列車＝臨時ダイヤ名が空で、曜日区分が日付の列車
   const DATE_LIKE = /\d{1,2}\s*[\/\-月]\s*\d{1,2}/;
   function isTempTrain(tr) { return !tr.extraDiaName && DATE_LIKE.test(String(tr.dayRaw || "")); }
-  function ruleHit(tr, d) { return !!(window.DayRule && tr.dayRaw && DayRule.matches(tr.dayRaw, d, st.holidaySet || new Set())); }
+  function ruleHit(tr, d) { return !!(window.DayRule && tr.dayRaw && DayRule.matches(tr.dayRaw, d, st.holidaySet || new Set(), ovCtx())); }
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   // この路線のダイヤにある臨時ダイヤの名前の一覧
   function diaNamesOf() {
@@ -1429,7 +1436,10 @@
     const key = ymd(d);
     if (st._act.has(key)) return st._act.get(key);
     const set = new Set();
-    (st.trains || []).forEach(tr => { if (tr.extraDiaName && ruleHit(tr, d)) set.add(tr.extraDiaName); });
+    const ov = window.DayRule && DayRule.overrideOf ? DayRule.overrideOf(ovCtx(), d) : null;
+    if (ov === "weekday" || ov === "holiday") { /* 平日／土日祝ダイヤに上書きされた日は、臨時ダイヤの日にしない */ }
+    else if (ov) set.add(ov.slice(4)); // dia:名前 ＝ その臨時ダイヤの日
+    else (st.trains || []).forEach(tr => { if (tr.extraDiaName && ruleHit(tr, d)) set.add(tr.extraDiaName); });
     st._act.set(key, set);
     return set;
   }
@@ -1509,12 +1519,12 @@
     // その運行日に臨時ダイヤが走る路線では、定期（平日・土休日）は出さず、臨時ダイヤ＋その日の臨時列車だけを出す
     const act = activeDiasOn(sd);
     if (act.size) {
-      if (tr.extraDiaName) return act.has(tr.extraDiaName) && (!tr.dayRaw || ruleHit(tr, sd));
+      if (tr.extraDiaName) return act.has(tr.extraDiaName) && (!tr.dayRaw || ruleHit(tr, sd) || (window.DayRule && DayRule.overrideDia && DayRule.overrideDia(ovCtx(), sd) === tr.extraDiaName)); // 上書きで指定された臨時ダイヤは、曜日区分に関係なくその日走る
       return isTempTrain(tr) && ruleHit(tr, sd);
     }
     // 臨時ダイヤの日でなければ、臨時ダイヤの列車は出さない（臨時列車は、下の曜日区分の判定でその日だけ通常ダイヤと一緒に出る）
     if (tr.extraDiaName) return false;
-    if (window.DayRule && tr.dayRaw) return DayRule.matches(tr.dayRaw, sd, st.holidaySet || new Set());
+    if (window.DayRule && tr.dayRaw) return DayRule.matches(tr.dayRaw, sd, st.holidaySet || new Set(), ovCtx());
     return tr.dayType === "both" || tr.dayType === (hol ? "holiday" : "weekday");
   }
   // 同じ運用（sheetKey）の他の列車が、全区間の時刻でいま走行中か
