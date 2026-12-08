@@ -4,7 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ダイヤ管理</title>
-<!-- version: 1.18.0 -->
+<!-- version: 1.19.0 -->
+<!-- 1.19.0: 日別ダイヤ上書き: 日をタップすると、ダイヤを選ぶダイアログ（所定のまま／平日ダイヤ／土日祝ダイヤ／その路線の臨時ダイヤ名）が開き、その中で変更する形に変更（カレンダー下のプルダウンは廃止）。
+     複数日は「複数選択」をオンにして日をタップで選び、「選んだ日を変更」で同じダイアログから一括で変更。保存・データ形式は 1.18.0 のまま -->
 <!-- 1.18.0: 「6. 日別ダイヤ上書き（路線×日付）」を追加。路線（会社＋路線）を選び、カレンダー（任意の月に移動可）で日をタップ（複数選択可）→ プルダウンで「所定のまま／平日ダイヤ／土日祝ダイヤ／その路線の臨時ダイヤ名」を選ぶと、その路線のその日のダイヤを上書きできる。
      所定（全国共通の曜日＋祝日による平日／土日祝）は各日に小さく表示。色: 土日祝ダイヤ＝赤系／平日ダイヤ＝青系／臨時ダイヤ＝ダイヤ名ごとに自動（赤・青と被らない色）／所定のまま＝色なし。
      保存は Worker の POST /api/day-overrides（全体置き換え。保存直前に最新を取り直し、変えた路線だけ差し替える）、読み込みは GET /day-overrides.json。
@@ -67,6 +69,10 @@ pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace}
 .ovc b{font-size:13px}.ovc.hol b{color:#d33}.ovc.sat b{color:#36c}
 .ovc .ds{display:block;font-size:10px;color:var(--sub);margin-top:1px;word-break:break-all}.ovc .ov{display:block;font-size:11px;font-weight:bold;margin-top:1px;word-break:break-all}
 .ovsw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--bd);vertical-align:-2px;margin:0 2px 0 8px}
+#ovDlgBack{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20000;display:flex;align-items:center;justify-content:center;padding:16px}#ovDlgBack[hidden]{display:none}
+#ovDlg{background:var(--card);color:var(--tx);border-radius:12px;padding:14px;max-width:420px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#ovDlg h3{margin:0 0 4px;font-size:15px}#ovDlg .opt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:var(--bg);color:var(--tx);border:1px solid var(--bd);padding:10px 12px;margin-top:6px;font-size:14px}
+#ovDlg .opt.cur{border-color:var(--ac);border-width:2px;font-weight:bold}#ovDlg .opt .ovsw{margin:0}
 .ovli{display:flex;gap:6px;align-items:center;font-size:12px;padding:2px 0;border-bottom:1px solid var(--bd)}.ovli a{cursor:pointer;color:var(--ac)}
 </style>
 </head>
@@ -181,10 +187,9 @@ pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace}
     </div>
     <div id="ovCal"></div>
     <div class="bulk" id="ovPanel">
-      <div id="ovSelTxt" class="mut">日をタップして選びます（複数タップで一括。もう一度タップで選択解除）</div>
-      <div class="row" style="margin-top:4px">
-        <div style="flex:1 1 220px"><label>選んだ日のダイヤ</label><select id="ovPick" style="width:100%" disabled></select></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="ovClearSel" type="button">選択解除</button></div>
+      <div id="ovSelTxt" class="mut">日をタップすると、その日のダイヤを選ぶ画面が開きます。複数日をまとめて変えるときは「複数選択」をオンにして日を選び、「選んだ日を変更」を押します。</div>
+      <div class="row" style="margin-top:4px;align-items:center">
+        <div style="flex:0 0 auto"><button class="sub sm" id="ovMulti" type="button">複数選択: オフ</button> <button class="sm" id="ovEdit" type="button" disabled>選んだ日を変更</button> <button class="sub sm" id="ovClearSel" type="button">選択解除</button></div>
       </div>
     </div>
     <div id="ovList"></div>
@@ -194,6 +199,7 @@ pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace}
     <div id="ovRes" class="mut" style="margin-top:6px"></div>
   </div>
 </div>
+<div id="ovDlgBack" hidden><div id="ovDlg" role="dialog" aria-modal="true"></div></div>
 <div class="card"><h2>ログ</h2><pre id="log" style="max-height:160px;overflow:auto;margin:0"></pre></div>
 </main>
 <div id="dlgBack" hidden><div id="dlg" role="dialog" aria-modal="true"><h3 id="dlgTitle"></h3><div class="msg" id="dlgMsg"></div><div id="dlgFields"></div><div class="btns"><button class="sub" id="dlgCancel">キャンセル</button><button id="dlgOk">OK</button></div></div></div>
@@ -838,7 +844,7 @@ $("btnSave").onclick=async()=>{
 $("btnDiscard").onclick=async()=>{if(!hasChanges())return;if(!await yes("未保存の変更を全部破棄します。",{ok:"破棄する",danger:true}))return;S.edits={};S.deleted=new Set();renderList();renderChanges();if(S.openKey){if(S.cur.list.some(r=>keyOf(r)===S.openKey))renderSheet();else{S.openKey=null;$("cSheet").hidden=true;}}};
 /* ---------- 6. 日別ダイヤ上書き（路線×日付。Worker の POST /api/day-overrides、公開読み取りは GET /day-overrides.json） ---------- */
 // データ: {"会社|路線":{"YYYY-MM-DD":"weekday"|"holiday"|"dia:臨時ダイヤ名"}}。キーの会社は上の「会社」（マスタ route タブの持ち主）。送信は全体置き換え
-const OV={base:{},draft:{},comp:"",route:"",y:0,m:0,sel:new Set(),dias:[],diaFor:"",hol:new Set(),holLoaded:false,ready:false};
+const OV={base:{},draft:{},comp:"",route:"",y:0,m:0,sel:new Set(),multi:false,dias:[],diaFor:"",hol:new Set(),holLoaded:false,ready:false};
 const ovPad=n=>String(n).padStart(2,"0");
 const ovYmd=(y,m,d)=>`${y}-${ovPad(m)}-${ovPad(d)}`;
 const ovKey=()=>OV.comp+"|"+OV.route;
@@ -940,17 +946,30 @@ function ovRenderCal(){
   }
   $("ovCal").innerHTML=`<div class="ovg">${h}</div>`;
 }
+const ovFmtDay=k=>{const[a,b,c]=k.split("-");return `${+b}/${+c}(${OV_DOW[new Date(+a,+b-1,+c).getDay()]})`;};
 function ovRenderPanel(){
-  const sel=[...OV.sel].sort(),pick=$("ovPick");
-  if(!sel.length){$("ovSelTxt").textContent="日をタップして選びます（複数タップで一括。もう一度タップで選択解除）";pick.disabled=true;pick.innerHTML=`<option value="">（日を選ぶと使えます）</option>`;return;}
-  const f=k=>{const[a,b,c]=k.split("-");return `${+b}/${+c}(${OV_DOW[new Date(+a,+b-1,+c).getDay()]})`;};
-  $("ovSelTxt").textContent=`選択中 ${sel.length} 日: ${sel.length>8?sel.slice(0,8).map(f).join("、")+" ほか":sel.map(f).join("、")}`;
-  const tb=OV.draft[ovKey()]||{},cur=new Set(sel.map(k=>tb[k]||"__none"));
-  let o=cur.size>1?`<option value="__multi" selected disabled>（選んで一括で適用）</option>`:"";
-  o+=`<option value="__none">所定のまま（上書きなし）</option><option value="weekday">平日ダイヤ</option><option value="holiday">土日祝ダイヤ</option>`
-    +OV.dias.map(n=>`<option value="dia:${esc(n)}">${esc(n)}</option>`).join("");
-  pick.innerHTML=o;pick.disabled=false;if(cur.size===1)pick.value=[...cur][0];
+  const sel=[...OV.sel].sort();
+  $("ovMulti").textContent="複数選択: "+(OV.multi?"オン":"オフ");$("ovMulti").className=(OV.multi?"":"sub ")+"sm";
+  $("ovEdit").disabled=!sel.length;$("ovEdit").textContent=sel.length>1?`選んだ${sel.length}日を変更`:"選んだ日を変更";
+  $("ovClearSel").disabled=!sel.length;
+  $("ovSelTxt").textContent=!sel.length?(OV.multi?"複数選択オン: 日をタップして選び、「選んだ日を変更」を押します":"日をタップすると、その日のダイヤを選ぶ画面が開きます。複数日をまとめて変えるときは「複数選択」をオンにします。")
+    :`選択中 ${sel.length} 日: ${sel.length>8?sel.slice(0,8).map(ovFmtDay).join("、")+" ほか":sel.map(ovFmtDay).join("、")}`;
 }
+// 日を選んだ時に開く、ダイヤを選ぶダイアログ（複数日の時は選んだ全部に一括で適用）
+function ovOpenDlg(){
+  const sel=[...OV.sel].sort();if(!sel.length)return;
+  const tb=OV.draft[ovKey()]||{},cur=new Set(sel.map(k=>tb[k]||"__none"));
+  const one=cur.size===1?[...cur][0]:null;
+  const opts=[["__none","所定のまま（上書きなし）",""],["weekday","平日ダイヤ",ovBg("weekday")],["holiday","土日祝ダイヤ",ovBg("holiday")]].concat(OV.dias.map(n=>["dia:"+n,n,ovBg("dia:"+n)]));
+  const title=sel.length===1?`${ovFmtDay(sel[0])} のダイヤ`:`${sel.length}日をまとめて変更`;
+  const sub=sel.length===1?`所定: ${ovDefault(...sel[0].split("-").map(Number))==="holiday"?"土日祝":"平日"} ／ 今の設定: ${ovLabel(tb[sel[0]]||"")}`
+    :`${sel.length>8?sel.slice(0,8).map(ovFmtDay).join("、")+" ほか":sel.map(ovFmtDay).join("、")}${one?"":"（今の設定はまちまち）"}`;
+  $("ovDlg").innerHTML=`<h3>${esc(title)}</h3><div class="mut">${esc(OV.route)} ／ ${esc(sub)}</div>`
+    +opts.map(([v,t,bg])=>`<button type="button" class="opt${one===v?" cur":""}" data-v="${esc(v)}"><span class="ovsw" style="background:${bg||"var(--bg)"}"></span>${esc(t)}</button>`).join("")
+    +`<div style="text-align:right;margin-top:10px"><button type="button" class="sub" id="ovDlgCancel">キャンセル</button></div>`;
+  $("ovDlgBack").hidden=false;
+}
+function ovCloseDlg(){$("ovDlgBack").hidden=true;if(!OV.multi){OV.sel=new Set();ovRenderCal();ovRenderPanel();}}
 function ovRenderList(){
   const tb=OV.draft[ovKey()]||{},ks=Object.keys(tb).sort();
   $("ovList").innerHTML=ks.length?`<div class="mut" style="margin-top:8px">この路線の上書き（${ks.length}日）</div>`+ks.map(k=>{
@@ -975,10 +994,18 @@ $("ovNext").onclick=()=>{OV.m++;if(OV.m>12){OV.m=1;OV.y++;}ovRenderCal();};
 $("ovToday").onclick=()=>{const n=new Date();OV.y=n.getFullYear();OV.m=n.getMonth()+1;ovRenderCal();};
 $("ovMonth").onchange=e=>{const m=String(e.target.value).match(/^(\d{4})-(\d{2})$/);if(m){OV.y=+m[1];OV.m=+m[2];ovRenderCal();}};
 $("ovCal").addEventListener("click",e=>{const b=e.target.closest("button[data-d]");if(!b)return;const k=b.dataset.d;
-  if(OV.sel.has(k))OV.sel.delete(k);else OV.sel.add(k);ovRenderCal();ovRenderPanel();});
+  if(OV.multi){if(OV.sel.has(k))OV.sel.delete(k);else OV.sel.add(k);ovRenderCal();ovRenderPanel();}
+  else{OV.sel=new Set([k]);ovRenderCal();ovRenderPanel();ovOpenDlg();}});
+$("ovMulti").onclick=()=>{OV.multi=!OV.multi;OV.sel=new Set();ovRenderCal();ovRenderPanel();};
+$("ovEdit").onclick=ovOpenDlg;
 $("ovClearSel").onclick=()=>{OV.sel=new Set();ovRenderCal();ovRenderPanel();};
-$("ovPick").onchange=e=>{const v=e.target.value;if(v==="__multi"||!OV.sel.size)return;
-  ovSet([...OV.sel],v);OV.sel=new Set();ovRenderAll();};
+$("ovDlg").addEventListener("click",e=>{
+  const o=e.target.closest(".opt");
+  if(o){ovSet([...OV.sel],o.dataset.v);OV.sel=new Set();$("ovDlgBack").hidden=true;ovRenderAll();return;}
+  if(e.target.closest("#ovDlgCancel"))ovCloseDlg();
+});
+$("ovDlgBack").addEventListener("mousedown",e=>{if(e.target===$("ovDlgBack"))ovCloseDlg();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("ovDlgBack").hidden)ovCloseDlg();});
 $("ovList").addEventListener("click",e=>{
   const g=e.target.closest("a[data-go]"),x=e.target.closest("a[data-del]");
   if(g){const[a,b]=g.dataset.go.split("-");OV.y=+a;OV.m=+b;ovRenderCal();}
