@@ -1,4 +1,7 @@
-// trainpos.js v1.44.0
+// trainpos.js v1.45.0
+// 1.45.0: パターンのプルダウンの「自動」のラベルを、見ている日に合わせて切り替えるようにした。今日（3:00切り替えの運行日）を見ている時は従来どおり「自動（今日）」。
+//         今日以外の日を見ている時は、その日のダイヤ名から「ダイヤ」を除いたものを入れる（平日なら「自動（平日）」、土日祝なら「自動（土日祝）」、臨時ダイヤの日ならその名前、例:「自動（コミケ臨）」）。
+//         日付（時刻）を変えた時に、refreshPatternOptions で組み直すタイミングで切り替わる。値は auto のまま、ラベルだけの変更。臨時ダイヤの日に自動で dia: に切り替わる動きは変えていない。
 // 1.44.0: 追い越し交点の補正（NAVITIME方式）。通過駅の通過時刻は時刻表に無く、停車駅の間を等速で進めていたため、停車中の列車を追い越す列車が
 //        駅の間で追い越して見えていた。その運行日に走る列車どうしで、長い停車（初期2分以上）をしている駅を追い越し候補として、追い越す列車に
 //        その駅での通過時刻（補正点）を足し、追い越しが駅で起こるようにした（間の通過駅の時刻は補正点に合わせて引き直す）。
@@ -1455,6 +1458,17 @@
     const n = new Date(Date.now() - DAY_START * 1000);
     return new Date(n.getFullYear(), n.getMonth(), n.getDate());
   }
+  // 「自動」のラベル（1.45.0）。今日を見ている時は「自動（今日）」、今日以外は、その日のダイヤ名から「ダイヤ」を除いたもの（自動（平日）／自動（土日祝）／自動（コミケ臨）など）
+  function autoLabel() {
+    const d = effDate();
+    const n = new Date(Date.now() - DAY_START * 1000);
+    if (ymd(d) === ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate()))) return "自動（今日）";
+    let name = "";
+    if (st.trains && st.trains.length) { const act = [...activeDiasOn(d)]; if (act.length) name = act[0]; } // その日に走る臨時ダイヤ
+    if (!name) name = isHoliday(d) ? "土日祝" : "平日";
+    const short = String(name).replace(/ダイヤ/g, "").trim() || name;
+    return `自動（${short}）`;
+  }
   // パターンのプルダウンを組み直す。臨時ダイヤは「いま見ている日に走るもの」だけを出す（路線のダイヤ読み込み後・日付を変えた時に呼ぶ）
   function refreshPatternOptions() {
     const loaded = !!(st.trains && st.trains.length && st.ctx && st.trainsRoute === st.ctx.routeVal);
@@ -1478,7 +1492,7 @@
     const sel = document.getElementById("tpPattern");
     if (!sel) return;
     const esc = s => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-    let html = `<option value="auto">自動（今日）</option><option value="weekday">平日ダイヤ</option><option value="holiday">土日祝ダイヤ</option>`;
+    let html = `<option value="auto">${esc(autoLabel())}</option><option value="weekday">平日ダイヤ</option><option value="holiday">土日祝ダイヤ</option>`;
     names.forEach(n => { html += `<option value="dia:${esc(n)}">${esc(n)}</option>`; }); // ダイヤ名だけ（日付は添えない・1.38.1）
     sel.innerHTML = html;
     sel.value = st.pattern;
