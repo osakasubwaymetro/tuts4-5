@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ダイヤ管理</title>
-<!-- version: 1.19.0 -->
+<!-- version: 1.20.0 -->
+<!-- 1.20.0: 日別ダイヤ上書きのカレンダーが各日の「実効ダイヤ」を表示するようにした。手動の上書きがあればそれ、なければその日に有効な臨時ダイヤ（ダイヤ一覧の曜日区分がその日にマッチするもの。DayRule.matchesで判定）、それもなければ平日／土日祝のデフォルト。臨時ダイヤの日は臨時ダイヤの色とダイヤ名で表示。ダイアログの「所定」も実効ダイヤ（臨時ダイヤがあればその名前）で表示。保存・データ形式は変更なし。dayrule.js 1.2.0 を読み込む -->
 <!-- 1.19.0: 日別ダイヤ上書き: 日をタップすると、ダイヤを選ぶダイアログ（所定のまま／平日ダイヤ／土日祝ダイヤ／その路線の臨時ダイヤ名）が開き、その中で変更する形に変更（カレンダー下のプルダウンは廃止）。
      複数日は「複数選択」をオンにして日をタップで選び、「選んだ日を変更」で同じダイアログから一括で変更。保存・データ形式は 1.18.0 のまま -->
 <!-- 1.18.0: 「6. 日別ダイヤ上書き（路線×日付）」を追加。路線（会社＋路線）を選び、カレンダー（任意の月に移動可）で日をタップ（複数選択可）→ プルダウンで「所定のまま／平日ダイヤ／土日祝ダイヤ／その路線の臨時ダイヤ名」を選ぶと、その路線のその日のダイヤを上書きできる。
@@ -207,6 +208,7 @@ pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace}
 
 <script src="nav.js"></script>
 <script>initNav("ダイヤ管理");</script>
+<script src="dayrule.js?v=1.2.0"></script>
 <script>
 "use strict";
 const WORKER_URL="https://tuts4-gen.osakasubwaymetro.workers.dev";
@@ -844,7 +846,7 @@ $("btnSave").onclick=async()=>{
 $("btnDiscard").onclick=async()=>{if(!hasChanges())return;if(!await yes("未保存の変更を全部破棄します。",{ok:"破棄する",danger:true}))return;S.edits={};S.deleted=new Set();renderList();renderChanges();if(S.openKey){if(S.cur.list.some(r=>keyOf(r)===S.openKey))renderSheet();else{S.openKey=null;$("cSheet").hidden=true;}}};
 /* ---------- 6. 日別ダイヤ上書き（路線×日付。Worker の POST /api/day-overrides、公開読み取りは GET /day-overrides.json） ---------- */
 // データ: {"会社|路線":{"YYYY-MM-DD":"weekday"|"holiday"|"dia:臨時ダイヤ名"}}。キーの会社は上の「会社」（マスタ route タブの持ち主）。送信は全体置き換え
-const OV={base:{},draft:{},comp:"",route:"",y:0,m:0,sel:new Set(),multi:false,dias:[],diaFor:"",hol:new Set(),holLoaded:false,ready:false};
+const OV={base:{},draft:{},comp:"",route:"",y:0,m:0,sel:new Set(),multi:false,dias:[],diaRules:{},diaFor:"",hol:new Set(),holLoaded:false,ready:false};
 const ovPad=n=>String(n).padStart(2,"0");
 const ovYmd=(y,m,d)=>`${y}-${ovPad(m)}-${ovPad(d)}`;
 const ovKey=()=>OV.comp+"|"+OV.route;
@@ -883,6 +885,15 @@ function ovBg(v){return v==="holiday"?"hsla(0,75%,55%,.28)":v==="weekday"?"hsla(
 const ovDirty=()=>JSON.stringify(ovSorted(OV.draft))!==JSON.stringify(ovSorted(OV.base));
 function ovSorted(o){const r={};Object.keys(o).sort().forEach(k=>{const t={};Object.keys(o[k]).sort().forEach(d=>t[d]=o[k][d]);if(Object.keys(t).length)r[k]=t;});return r;}
 function ovLabel(v){return v==="holiday"?"土日祝ダイヤ":v==="weekday"?"平日ダイヤ":v&&v.startsWith("dia:")?v.slice(4):"所定";}
+// その日に有効な臨時ダイヤ名（ダイヤ一覧の曜日区分がその日にマッチするもの。手動の上書きは見ない。サイト側と同じ DayRule.matches で判定。複数マッチする時は OV.dias の先頭の1つ）
+function ovActiveDia(y,m,d){
+  if(!window.DayRule||!OV.dias.length)return "";
+  const dt=new Date(y,m-1,d);
+  for(const n of OV.dias){const rs=OV.diaRules[n]||[];for(const r of rs){try{if(DayRule.matches(r,dt,OV.hol))return n;}catch(e){}}}
+  return "";
+}
+// その日の「所定」（上書きが無ければ走るダイヤ）の表示ラベル。臨時ダイヤが有効ならその名前、なければ平日／土日祝
+function ovBaseLabel(k){const[a,b,c]=k.split("-").map(Number);const eff=ovActiveDia(a,b,c);if(eff)return eff;return ovDefault(a,b,c)==="holiday"?"土日祝ダイヤ":"平日ダイヤ";}
 
 function ovFillComp(){
   if(!S.comps||!S.comps.length)return;
@@ -906,15 +917,18 @@ async function ovInit(){
 // この路線のダイヤ名: 路線ファイル（同名路線の他社ファイルも）の「臨時ダイヤ名」＋臨時ダイヤの個別JSON（extras-index）＋すでに上書きで使っている名前
 async function ovLoadDias(comp,route){
   const key=comp+"|"+route;if(OV.diaFor===key)return;
-  const names=new Set();
+  const names=new Set(),rules={};
   try{
     const files=(S.manifest.files||[]).filter(f=>f.route===route);
-    await Promise.all(files.map(async f=>{try{const d=await api("/api/"+f.file);(d.list||[]).forEach(r=>{const n=String(r["臨時ダイヤ名"]||"").trim();if(n)names.add(n);});}catch(e){log("ダイヤ名の取得失敗: "+f.file+" "+e.message);}}));
+    await Promise.all(files.map(async f=>{try{const d=await api("/api/"+f.file);(d.list||[]).forEach(r=>{const n=String(r["臨時ダイヤ名"]||"").trim();if(!n)return;names.add(n);
+      const rule=String(r["曜日区分"]||"").trim();if(rule){(rules[n]||(rules[n]=new Set())).add(rule);}});}catch(e){log("ダイヤ名の取得失敗: "+f.file+" "+e.message);}}));
   }catch(e){}
   try{const r=await fetch(WORKER_URL+"/extras-index.json?t="+Date.now(),{cache:"no-cache"});if(r.ok){const j=await r.json();
     (j.trains||[]).forEach(t=>{if(t&&t.dia&&Array.isArray(t.routes)&&t.routes.includes(route))names.add(String(t.dia).trim());});}}catch(e){}
   Object.values(OV.draft[key]||{}).forEach(v=>{if(v.startsWith("dia:"))names.add(v.slice(4));});
-  OV.dias=[...names].filter(Boolean).sort((a,b)=>a.localeCompare(b,"ja"));OV.diaFor=key;
+  OV.dias=[...names].filter(Boolean).sort((a,b)=>a.localeCompare(b,"ja"));
+  OV.diaRules={};Object.keys(rules).forEach(n=>{OV.diaRules[n]=[...rules[n]];});
+  OV.diaFor=key;
 }
 async function ovChoose(){
   OV.comp=$("ovComp").value;OV.route=$("ovRoute").value;OV.sel=new Set();
@@ -938,10 +952,12 @@ function ovRenderCal(){
   for(let i=0;i<start;i++)h+=`<div></div>`;
   for(let d=1;d<=dim;d++){
     const k=ovYmd(y,m,d),w=new Date(y,m-1,d).getDay(),def=ovDefault(y,m,d),v=tb[k]||"";
+    const eff=!v?ovActiveDia(y,m,d):""; // 上書きが無い日の実効ダイヤ（ダイヤ一覧の臨時ダイヤ）
     const cls=["ovc",OV.hol.has(k)||w===0?"hol":w===6?"sat":"",OV.sel.has(k)?"sel":"",k===today?"today":""].filter(Boolean).join(" ");
-    const bg=ovBg(v),orphan=v.startsWith("dia:")&&!OV.dias.includes(v.slice(4));
+    const bg=v?ovBg(v):eff?ovBg("dia:"+eff):"",orphan=v.startsWith("dia:")&&!OV.dias.includes(v.slice(4));
     h+=`<button type="button" class="${cls}" data-d="${k}" style="${bg?"background:"+bg:""}"><b>${d}</b>`
       +(v?`<span class="ov">${esc(v==="weekday"?"平日":v==="holiday"?"土日祝":ovShort(v.slice(4)))}${orphan?"？":""}</span><span class="ds">所定:${def==="holiday"?"土日祝":"平日"}</span>`
+         :eff?`<span class="ov">${esc(ovShort(eff))}</span><span class="ds">所定:${def==="holiday"?"土日祝":"平日"}</span>`
          :`<span class="ds">${def==="holiday"?"土日祝":"平日"}</span>`)+`</button>`;
   }
   $("ovCal").innerHTML=`<div class="ovg">${h}</div>`;
@@ -962,7 +978,7 @@ function ovOpenDlg(){
   const one=cur.size===1?[...cur][0]:null;
   const opts=[["__none","所定のまま（上書きなし）",""],["weekday","平日ダイヤ",ovBg("weekday")],["holiday","土日祝ダイヤ",ovBg("holiday")]].concat(OV.dias.map(n=>["dia:"+n,n,ovBg("dia:"+n)]));
   const title=sel.length===1?`${ovFmtDay(sel[0])} のダイヤ`:`${sel.length}日をまとめて変更`;
-  const sub=sel.length===1?`所定: ${ovDefault(...sel[0].split("-").map(Number))==="holiday"?"土日祝":"平日"} ／ 今の設定: ${ovLabel(tb[sel[0]]||"")}`
+  const sub=sel.length===1?`所定: ${ovBaseLabel(sel[0])} ／ 今の設定: ${ovLabel(tb[sel[0]]||"")}`
     :`${sel.length>8?sel.slice(0,8).map(ovFmtDay).join("、")+" ほか":sel.map(ovFmtDay).join("、")}${one?"":"（今の設定はまちまち）"}`;
   $("ovDlg").innerHTML=`<h3>${esc(title)}</h3><div class="mut">${esc(OV.route)} ／ ${esc(sub)}</div>`
     +opts.map(([v,t,bg])=>`<button type="button" class="opt${one===v?" cur":""}" data-v="${esc(v)}"><span class="ovsw" style="background:${bg||"var(--bg)"}"></span>${esc(t)}</button>`).join("")
