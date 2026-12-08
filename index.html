@@ -10,7 +10,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>新規投稿</title>
-  <!-- version: 1.30.0 -->
+  <!-- version: 1.31.0 -->
+  <!-- 1.31.0: 「近くの駅を選択」ポップアップの右上に小さな「現在地を更新」ボタンを追加（scripts.js 1.60.0）。押すと、キャッシュを使わず（maximumAge:0・高精度・15秒で打ち切り）位置を測り直して最寄り駅を検索し直す。
+           地下などで測れなければ、取れなかったことを画面に出す（ボタンは残るのでもう一度押せる）。地下鉄で移動したあと、古い位置のままの候補が出続けるのを避けるため -->
   <!-- 1.30.0: scripts.js 1.59.0（過去の乗車記録から選ぶ：種別を枠付きチップで表示。.sj-chip のCSSを追加） -->
   <!-- 1.29.0: scripts.js 1.58.1（過去の乗車記録から選ぶ：併結候補の運番表示の重複を1つにまとめる） -->
   <!-- 1.28.0: scripts.js 1.58.0（種別・行先が同じ併結はブロックを増やさず連結編成数だけ合わせる） -->
@@ -508,6 +510,21 @@
       margin-top: 0;
     }
     .modal-close:hover { color: #E60012; background: none; }
+    .modal-header-right { display: flex; align-items: center; gap: 4px; }
+    /* 「近くの駅を選択」の「現在地を更新」：目立たせない小さな薄いボタン */
+    .geo-refresh-btn {
+      width: auto;
+      background: none;
+      color: #999;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: normal;
+      padding: 2px 7px;
+      margin-top: 0;
+    }
+    .geo-refresh-btn:hover, .geo-refresh-btn:active { color: #004C97; background: none; border-color: #004C97; }
+    .geo-refresh-btn:disabled { opacity: .5; }
     .modal-list {
       overflow-y: auto;
       display: flex;
@@ -746,7 +763,10 @@
   <div class="modal-panel" onclick="event.stopPropagation()">
     <div class="modal-header">
       <span id="modalTitle">方面を選択</span>
-      <button type="button" class="modal-close" onclick="closeHistoryModal()">✕</button>
+      <span class="modal-header-right">
+        <button type="button" id="geoRefreshBtn" class="geo-refresh-btn" style="display:none;" onclick="refreshGeoLocation()">現在地を更新</button>
+        <button type="button" class="modal-close" onclick="closeHistoryModal()">✕</button>
+      </span>
     </div>
     <div id="historyModalList" class="modal-list"></div>
   </div>
@@ -954,7 +974,7 @@
 <script src="idbcache.js?v=1.0.0"></script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="scripts.js?v=1.59.0"></script>
+<script src="scripts.js?v=1.60.0"></script>
 <script>
   const username = checkLogin();
 
@@ -1212,6 +1232,37 @@
       if (list) list.innerHTML = '<p class="modal-loading">位置情報を取得できませんでした。端末の位置情報設定を確認してください。</p>';
       if (resultBox) resultBox.textContent = "位置情報を取得できませんでした。端末の位置情報設定を確認してください。";
     });
+  }
+
+  // 「近くの駅を選択」の「現在地を更新」。OSが古い位置（キャッシュ）を返さないよう、キャッシュなし・高精度で測り直す。
+  // 地下などで測れない時は、取れなかったことを画面に出す（ボタンは残るので、もう一度押せる）
+  let _geoRefreshing = false;
+  function refreshGeoLocation() {
+    if (_geoRefreshing) return;
+    if (!navigator.geolocation) {
+      const list = document.getElementById("historyModalList");
+      if (list) list.innerHTML = '<p class="modal-loading">この端末では位置情報を取得できません。</p>';
+      return;
+    }
+    _geoRefreshing = true;
+    const btn = document.getElementById("geoRefreshBtn");
+    if (btn) btn.disabled = true;
+    const resultBox = document.getElementById("geoStationResult");
+    if (resultBox) resultBox.textContent = "";
+    if (typeof openModalLoading === "function") openModalLoading("近くの駅を選択", "📍 現在地を測り直しています...");
+    const done = () => { _geoRefreshing = false; if (btn) btn.disabled = false; };
+    navigator.geolocation.getCurrentPosition(async pos => {
+      try { await processLocation(pos.coords.latitude, pos.coords.longitude); }
+      finally { done(); }
+    }, err => {
+      console.error("現在地の更新エラー:", err);
+      const reason = err && err.code === 1 ? "位置情報の使用が許可されていません。端末の設定を確認してください。"
+        : "地下などで測位できなかった可能性があります。電波の入る場所でもう一度お試しください。";
+      const list = document.getElementById("historyModalList");
+      if (list) list.innerHTML = '<p class="modal-loading">位置情報を取得できませんでした。<br>' + reason + '</p>';
+      if (resultBox) resultBox.textContent = "位置情報を取得できませんでした。";
+      done();
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
   }
 
   // 緯度経度から ①エリア推定（都道府県→地方） ②最寄り駅検索 をまとめて行う

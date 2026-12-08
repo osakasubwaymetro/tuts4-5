@@ -1,4 +1,6 @@
-// version: 1.59.0
+// version: 1.60.0
+// 1.60.0: 「近くの駅を選択」ポップアップの右上に出す「現在地を更新」ボタンの表示切り替えを追加（setModalTitle。タイトルが「近くの駅を選択」の時だけ表示）。
+//         位置の測り直し本体は index.html の refreshGeoLocation（maximumAge:0・高精度）。測れた位置は従来どおり findNearbyStationsFromPosition で検索し直す。駅の判定ロジックには触れていない。
 // 1.59.0: 「過去の乗車記録から選ぶ」ピッカー（renderHistoryPopupList。ダイヤ候補・乗車記録・ショートカットの全部）の種別を、trainpos 1.36.0 と同じ四角い枠付きのチップ表示にした。
 //         背景色は sujitype タブの「カラーコード」列（路線，種別 → #RRGGBB。#RGB の3桁も可）、文字は背景の明るさで白／黒。回送・臨時・団体は色指定にかかわらず赤（#d32f2f）。色が無い種別は枠だけのチップ。
 //         併結候補は、種別・行先が違うものそれぞれの種別をチップにする（行先表示の畳み込み 1.57.0、運番表示の畳み込み 1.58.1 はそのまま）。表示だけの修正で、候補の絞り込み・併結の判定・走行位置図（trainpos）には影響しない。
@@ -1581,6 +1583,9 @@ function showDirectionChoicePopup(routeVal, boardingStation, directions) {
 function setModalTitle(text) {
   const title = document.getElementById("modalTitle");
   if (title) title.textContent = text;
+  // 「現在地を更新」ボタンは「近くの駅を選択」の時だけ出す（ほかのポップアップでは隠す）
+  const geoBtn = document.getElementById("geoRefreshBtn");
+  if (geoBtn) geoBtn.style.display = text === "近くの駅を選択" ? "" : "none";
 }
 
 // ポップアップを即座に開いて「確認中」等のメッセージを表示する（データが揃う前の状態表示用）
