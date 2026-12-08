@@ -1,4 +1,8 @@
-// version: 1.60.0
+// version: 1.61.0
+// 1.61.0: 「過去の乗車記録から選ぶ」のダイヤ候補の併結まとめ（mergeCoupledDiagram）を、路線マスタ（routeシート）の「貫通」がTRUEの路線では行わないようにした。
+//         複々線区間で、同じ分に出る別々の列車（例: 京阪本線 天満橋 08:59 の準急 出町柳行き K0806Z／運番寝屋川0552 と 普通 萱島行き R0814N／運番淀0623）が併結として1件にまとめられていたのを、別々の候補のまま出す。
+//         貫通の読み方は isThroughRoute と同じ（区分・会社が合う行を優先、無ければ路線名だけ）。貫通がTRUEでない路線は従来どおり。
+//         ※東急大井町線は「併結」「貫通」が両方TRUEだが、指定どおり貫通を優先するので併結としてまとめなくなる。表示だけの変更で、走行位置図（trainpos）の併結判定・畳まない方針には触れていない。
 // 1.60.0: 「近くの駅を選択」ポップアップの右上に出す「現在地を更新」ボタンの表示切り替えを追加（setModalTitle。タイトルが「近くの駅を選択」の時だけ表示）。
 //         位置の測り直し本体は index.html の refreshGeoLocation（maximumAge:0・高精度）。測れた位置は従来どおり findNearbyStationsFromPosition で検索し直す。駅の判定ロジックには触れていない。
 // 1.59.0: 「過去の乗車記録から選ぶ」ピッカー（renderHistoryPopupList。ダイヤ候補・乗車記録・ショートカットの全部）の種別を、trainpos 1.36.0 と同じ四角い枠付きのチップ表示にした。
@@ -2167,7 +2171,7 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
     if (myToken !== _historyPopupToken) return;
     // 選んだ方面と逆向きの列車は除外（過去の乗車記録側と同じ方向判定。時刻の窓・上位10件に
     // 絞る前にやらないと、逆方向の列車が枠を食ってしまう）。そのあと、同じ時刻・同じ方向で種別／行先が違うものは併結としてまとめる
-    mergeCoupledDiagram(diagramRaw.filter(c => !c.bound || computeMatchesDirection(indexOf(c.bound), c.bound)))
+    mergeCoupledDiagram(diagramRaw.filter(c => !c.bound || computeMatchesDirection(indexOf(c.bound), c.bound)), isThroughRoute(routeVal))
       .map(c => ({ ...c, _diff: (timeOfDayMinutes(c.time) - refMin + 1440) % 1440 }))
       .filter(c => max10Mode || c._diff <= WINDOW_MINUTES)
       .sort((a, b) => a._diff - b._diff)
@@ -2211,7 +2215,9 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
 // 同じ駅を同じ時刻（分）に同じ方向へ出るダイヤの候補のうち、種別・行先が違うものを「併結」として1件にまとめる。
 // （運番の違うシート同士でも、1つのセルの「/」区切りでも同じ。種別・行先が全く同じでも、同じ時刻なら併結にする。行先が空のものだけ別々のまま残す）
 // 併結の順番は、ダイヤ一覧・シートに出てくる順
-function mergeCoupledDiagram(list) {
+function mergeCoupledDiagram(list, noMerge) {
+  // 路線マスタの「貫通」がTRUEの路線（複々線で、同じ分に出る別々の列車が並ぶ等）は、同じ時刻でも併結とみなさず、そのまま別々の候補にする（1.61.0）
+  if (noMerge) return list.slice();
   const groups = new Map(); // HH:MM → [候補]
   list.forEach(c => {
     const k = formatHM(c.time);
