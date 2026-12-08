@@ -1,4 +1,6 @@
-// version: 1.61.0
+// version: 1.62.0
+// 1.62.0: 「過去の乗車記録から選ぶ」の候補を1行に収めやすくするため、①行先の「行き」を「行」にした（出町柳行き→出町柳行。併結の「 + 」並びも両方。ダイヤ候補・乗車記録候補・ショートカット候補すべて）、
+//         ②種別チップの余白を詰めた（index.html の .sj-chip。文字の大きさは変えていない）。表示だけの変更で、行先の文字列そのもの・降車駅ダイアログなど他の画面の表示は変えていない。
 // 1.61.0: 「過去の乗車記録から選ぶ」のダイヤ候補の併結まとめ（mergeCoupledDiagram）を、路線マスタ（routeシート）の「貫通」がTRUEの路線では行わないようにした。
 //         複々線区間で、同じ分に出る別々の列車（例: 京阪本線 天満橋 08:59 の準急 出町柳行き K0806Z／運番寝屋川0552 と 普通 萱島行き R0814N／運番淀0623）が併結として1件にまとめられていたのを、別々の候補のまま出す。
 //         貫通の読み方は isThroughRoute と同じ（区分・会社が合う行を優先、無ければ路線名だけ）。貫通がTRUEでない路線は従来どおり。
@@ -2272,7 +2274,7 @@ function sujitypeChipHtml(routeVal, type) {
 }
 // 「種別チップ＋行先行き」（行先が無ければ種別だけ）
 function sujitypeBoundHtml(routeVal, type, bound) {
-  return sujitypeChipHtml(routeVal, type) + (bound ? sjEsc(bound) + "行き" : "");
+  return sujitypeChipHtml(routeVal, type) + (bound ? sjEsc(bound) + "行" : "");
 }
 
 function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
@@ -2303,7 +2305,7 @@ function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
           <span style="color:#999; font-size:12px; white-space:nowrap;">${c.coupled ? [...new Set(c.coupled.map(m => `運番${m.unban}`))].join(" + ") : (c.trainNumber ? `${c.trainNumber}(運番${c.unban})` : `運番${c.unban}`)}</span>
         `;
       } else {
-        const dest = sujitypeBoundHtml(routeVal, c.type, c.bound || "") || (c.bound ? sjEsc(c.bound) + "行き" : "");
+        const dest = sujitypeBoundHtml(routeVal, c.type, c.bound || "") || (c.bound ? sjEsc(c.bound) + "行" : "");
         item.innerHTML = c.isShortcut
           ? `📌 ${c.shortcutTime ? sjEsc(c.shortcutTime) + " " : ""}${dest}（${sjEsc(c.shortcutName)}）`
           : (timeLabel ? `${timeLabel} ${dest}` : dest);

@@ -10,7 +10,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>新規投稿</title>
-  <!-- version: 1.32.0 -->
+  <!-- version: 1.33.0 -->
+  <!-- 1.33.0: scripts.js 1.62.0（過去の乗車記録から選ぶ：行先の「行き」を「行」に／.sj-chip の余白を詰めて1行に収まりやすくした） -->
   <!-- 1.32.0: scripts.js 1.61.0（過去の乗車記録から選ぶ：路線マスタの「貫通」がTRUEの路線では、同じ時刻の候補を併結としてまとめない） -->
   <!-- 1.31.0: 「近くの駅を選択」ポップアップの右上に小さな「現在地を更新」ボタンを追加（scripts.js 1.60.0）。押すと、キャッシュを使わず（maximumAge:0・高精度・15秒で打ち切り）位置を測り直して最寄り駅を検索し直す。
            地下などで測れなければ、取れなかったことを画面に出す（ボタンは残るのでもう一度押せる）。地下鉄で移動したあと、古い位置のままの候補が出続けるのを避けるため -->
@@ -554,8 +555,8 @@
       display: inline-block;
       border: 1px solid currentColor;
       border-radius: 3px;
-      padding: 0 5px;
-      margin-right: 4px;
+      padding: 0 1px;
+      margin-right: 2px;
       font-size: 0.82em;
       line-height: 1.5;
       vertical-align: 1px;
@@ -975,7 +976,7 @@
 <script src="idbcache.js?v=1.0.0"></script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="scripts.js?v=1.61.0"></script>
+<script src="scripts.js?v=1.62.0"></script>
 <script>
   const username = checkLogin();
 
