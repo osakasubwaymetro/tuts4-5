@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.43 -->
+<!-- version: 1.33.44 -->
+<!-- 1.33.44: trainpos.js 1.47.2（運用キーを「ID_運番」から「運番」だけにした。再インポートで同じ運番がIDの接頭辞だけ違う別運用として並び、同じ列車が2〜3重に描かれていたため。運番が違う列車＝連結は従来どおり残す） -->
 <!-- 1.33.43: trainpos.js 1.47.1（直通で別会社ファイルに同じ列車が載っている場合も1つにする：会社ごとに運用番号が違うため運用キーでは一致しないが、同じ路線・同じ番号・同じ時刻表で会社だけ違うものは同じ列車としてまとめる。同じ会社内の重なりは連結の可能性があるので残す） -->
 <!-- 1.33.42: trainpos.js 1.47.0（同じ運用の二重描画を解消：運番が同じ列車は会社が違うファイルにあっても1つだけ出す） -->
 <!-- 1.33.41: 路線×日付のダイヤ上書き（dia_admin の日別ダイヤ上書き）に対応: dayrule.js 1.2.0／diagram_static.js 1.5.0／trainpos.js 1.46.0 -->
@@ -675,7 +676,7 @@
 <script src="trainnavi.js?v=1.13.0"></script>
 <script src="diagram_static.js?v=1.5.0"></script>
 <script src="pass_estimate.js?v=1.0.0"></script>
-<script src="trainpos.js?v=1.47.1"></script>
+<script src="trainpos.js?v=1.47.2"></script>
 <script>initNav("乗車路線マップ確認用");</script>
 <script>
 const username = checkLogin();
