@@ -1,4 +1,5 @@
-// trainpos.js v1.47.0
+// trainpos.js v1.47.1
+// 1.47.1: 直通で別会社ファイルに同じ列車が載っている場合も1つにする。会社ごとに運用番号が違うため運用キーでは一致しないが、同じ路線・同じ番号・同じ時刻表・同じ曜日区分で会社だけが違う列車は、別会社ファイルに載った同じ列車なのでまとめる。同じ会社ファイル内の重なりは連結の可能性があるので残す。
 // 1.47.0: 同じ運用（ID・運番・曜日区分）の同じ列車（番号・時刻表が同じ）は、会社が違うファイルに入っていても1つにする（直通で別会社ファイルに同じ運用が載っていると linemap で二重に出るため）。列車番号ではなく運番で判定する。運番が違う列車は連結の可能性があるので従来どおり残す。
 // 1.46.0: 路線×日付のダイヤ上書き（dia_admin の日別ダイヤ上書き。dayrule.js 1.2.0／diagram_static.js 1.5.0）に対応。
 //         上書きが weekday/holiday の日は、その日を平日ダイヤ／土日祝ダイヤの日として扱う（isHoliday・曜日区分の「平日」「土休日」判定）。
@@ -580,14 +581,27 @@
     // 同じ運用（ID・運番・曜日区分）の同じ列車（番号・時刻表が同じ）が2回入っていたら1つにする。
     // 会社はキーに入れない（直通で別会社ファイルに同じ運用が載っていると二重に出るため）。
     // 運番が違う同一列車は消さない（連結運用の判定に使うため）。この路線のダイヤを、並走路線経由のものより優先
-    const seenT = new Map(), out = [];
+    // 1.47.1: 会社ごとに運用番号が違う直通列車も1つにする。同じ路線・同じ番号・同じ時刻表・同じ曜日区分で
+    //   会社だけが違う列車は、別会社ファイルに載った同じ列車なのでまとめる。同じ会社ファイル内の
+    //   重なりは連結の可能性があるので残す（会社が違うものだけまとめる）。
+    const seenT = new Map(), seenX = new Map(), out = [];
     all.forEach(t => {
       if (!t.sheetKey) { out.push(t); return; }
       const opKey = `${t.diaId || ""}_${t.unban || ""}_${t.dayRaw || t.dayType || ""}`;
       const k = `${opKey}|${t.trainNumber}|${trainSig(t)}`;
       const i = seenT.get(k);
-      if (i == null) { seenT.set(k, out.length); out.push(t); }
-      else if (out[i].viaParallel && !t.viaParallel) out[i] = t;
+      if (i != null) { if (out[i].viaParallel && !t.viaParallel) out[i] = t; return; }
+      if (t.trainNumber && t.srcRoute && t.company) {
+        const xk = `${t.srcRoute}|${t.trainNumber}|${trainSig(t)}|${t.dayRaw || t.dayType || ""}`;
+        const j = seenX.get(xk);
+        if (j != null && out[j] && out[j].company && out[j].company !== t.company) {
+          if (out[j].viaParallel && !t.viaParallel) out[j] = t;
+          return;
+        }
+        if (j == null) seenX.set(xk, out.length);
+      }
+      seenT.set(k, out.length);
+      out.push(t);
     });
     st.trains = out;
   }
