@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ダイヤ管理</title>
-<!-- version: 1.20.0 -->
+<!-- version: 1.21.0 -->
+<!-- 1.21.0: 一括編集パネルに「選択した行を複製」「選択した行を削除」を追加。複製は ID(接頭辞)と運番の接尾辞を1回だけ聞いて、選んだ行をまとめて複製する（既にある複製先は見送り）。削除は1回の確認でまとめて削除予定にする。どちらも「保存する」まで反映されず、削除は「戻す」で取り消せる -->
 <!-- 1.20.0: 日別ダイヤ上書きのカレンダーが各日の「実効ダイヤ」を表示するようにした。手動の上書きがあればそれ、なければその日に有効な臨時ダイヤ（ダイヤ一覧の曜日区分がその日にマッチするもの。DayRule.matchesで判定）、それもなければ平日／土日祝のデフォルト。臨時ダイヤの日は臨時ダイヤの色とダイヤ名で表示。ダイアログの「所定」も実効ダイヤ（臨時ダイヤがあればその名前）で表示。保存・データ形式は変更なし。dayrule.js 1.2.0 を読み込む -->
 <!-- 1.19.0: 日別ダイヤ上書き: 日をタップすると、ダイヤを選ぶダイアログ（所定のまま／平日ダイヤ／土日祝ダイヤ／その路線の臨時ダイヤ名）が開き、その中で変更する形に変更（カレンダー下のプルダウンは廃止）。
      複数日は「複数選択」をオンにして日をタップで選び、「選んだ日を変更」で同じダイアログから一括で変更。保存・データ形式は 1.18.0 のまま -->
@@ -117,7 +118,10 @@ pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace}
       <div style="flex:2 1 260px"><label>新しい値</label><span id="bkValWrap"></span></div>
       <div style="flex:0 0 auto"><button id="bkApply">選択した行に適用</button></div>
     </div>
-    <div class="mut">チェックした行（削除予定の行を除く）の、選んだ列をまとめて同じ値にします。適用は通常のセル編集と同じ扱い（「保存する」まで反映されません）。</div>
+    <div class="row" style="margin-top:4px">
+      <div style="flex:0 0 auto"><button class="sub sm" id="bkDup">選択した行を複製</button> <button class="ng sm" id="bkDel">選択した行を削除</button></div>
+    </div>
+    <div class="mut">チェックした行（削除予定の行を除く）の、選んだ列をまとめて同じ値にします。適用は通常のセル編集と同じ扱い（「保存する」まで反映されません）。複製・削除も「保存する」まで反映されず、削除した行は一覧の「戻す」で取り消せます。複製は運番の後ろに文字を付けて新しいダイヤを作ります。</div>
   </div>
   <div class="bulk" id="kindBox">
     <b>種別の一括置換</b> <span class="mut">(読み込み中の路線ファイルの全ダイヤの時刻表が対象。<span class="ngt">赤</span>=使っている路線のどれか1つでもマスタ(sujitype)に路線×種別の登録が無い種別)</span>
@@ -469,6 +473,40 @@ $("bkApply").onclick=async()=>{
   }
   renderList();renderChanges();log(`一括編集: ${col} を ${n}/${keys.length} 件変更`);
   if(!n)await note("選んだ行はすべて、すでに同じ値でした。");
+};
+
+/* ---------- 一括複製・一括削除(1.21.0) ---------- */
+$("bkDel").onclick=async()=>{
+  updateSel();const keys=[...S.sel];
+  if(!keys.length){await note("削除する行をチェックしてください。");return;}
+  if(!await yes(`選択した ${keys.length}件のダイヤを削除します。\n(「保存する」を押すまで実際には消えません。「戻す」で取り消せます)`,{ok:"削除する",danger:true}))return;
+  let n=0;
+  for(const k of keys){
+    const ed=S.edits[k];
+    if(ed&&ed.isNew)delete S.edits[k];else{delete S.edits[k];S.deleted.add(k);}
+    if(S.openKey===k){S.openKey=null;$("cSheet").hidden=true;}
+    n++;
+  }
+  renderList();renderChanges();log(`一括削除: ${n}件`);
+};
+$("bkDup").onclick=async()=>{
+  updateSel();const keys=[...S.sel];
+  if(!keys.length){await note("複製する行をチェックしてください。");return;}
+  const v=await dlg({title:`選択した ${keys.length}件を複製`,msg:"複製先の ID(接頭辞)と、運番の後ろに付ける文字を入れてください（IDが空なら元のまま）",fields:[{id:"id",label:"ID(接頭辞)",value:""},{id:"suf",label:"運番の接尾辞",value:"コピー"}],ok:"複製する"});
+  if(!v)return;const nid=v.id.trim(),suf=v.suf;
+  if(!suf){await note("運番の接尾辞を入れてください");return;}
+  let n=0,skip=0;
+  for(const k of keys){
+    const i=k.indexOf("_");const oid=i<0?k:k.slice(0,i),oun=i<0?"":k.slice(i+1);
+    const nk=`${nid||oid}_${oun}${suf}`;
+    if(S.cur.list.some(r=>keyOf(r)===nk)||S.edits[nk]||S.deleted.has(nk)){skip++;continue;}
+    const src=S.edits[k]?S.edits[k].rows:S.cur.list.filter(r=>keyOf(r)===k);
+    const rows=clone(src).map(r=>{r["ID"]=nid||oid;r["運番"]=oun+suf;r["最終更新"]=jstDate();return r;});
+    S.edits[nk]={isNew:true,rows,sheet:clone(sheetOf(k))};
+    n++;
+  }
+  renderList();renderChanges();log(`一括複製: ${n}件${skip?`（${skip}件は既にあったため見送り）`:""}`);
+  if(skip)await note(`${skip}件は複製先が既にあったため見送りました。`);
 };
 
 async function delDia(k){
