@@ -1,4 +1,8 @@
-// version: 1.63.2
+// version: 1.63.3
+// 1.63.3: 車両形式ピッカーに「その他列車」を追加。model シートの A列に路線名ではなく会社名を
+//         入れた行（会社共通の列車。例：E001形・E655系・87系・117系銀河）を、その会社の路線で
+//         選べるようにした。一番上の「その他列車」を押すと会社共通の一覧に切り替わり、
+//         「← 路線の形式に戻る」で戻る。裏の select にも会社共通の形式を含めた。
 // 1.63.2: 直通列車の方面判定の追加修正（サンライズ瀬戸が岡山・児島で候補に出なかった不具合）。
 //         via_の隣の実駅が乗車駅そのもののとき、via_自体の位置で方向を判定するようにした
 //         （viaThroughServiceMatchesDirection）。岡山の瀬戸大橋線は乗車駅に隣接するため
@@ -457,10 +461,10 @@ function updatemodelList() {
   // 両方選ばれていなければ終了
   if (!routeVal) { updateModelTriggerLabel(); return; }
 
-  // スプレッドシートの model シート構成が:
-  // 区分 | 車両形式
+  // 会社共通の列車（model シートの A列に路線名ではなく会社名を入れた行）も選べるようにする
+  const companyVal = document.getElementById("country")?.value || "";
   const filtered = allmodelData.filter(row =>
-    row["路線"] === routeVal
+    row["路線"] === routeVal || (companyVal && row["路線"] === companyVal)
   );
 
   // 重複を排除
@@ -3705,36 +3709,67 @@ function openModelPicker() {
     alert("先に路線を選んでください");
     return;
   }
+  // 会社共通の列車（model シートの A列に会社名を入れた行）を出すための会社名
+  const companyVal = document.getElementById("country")?.value || "";
 
   setModalTitle("車両形式を選択");
   const list = document.getElementById("historyModalList");
 
-  const models = [...new Set((allmodelData || []).filter(r => r["路線"] === routeVal).map(r => r["車両形式"]))].filter(Boolean);
+  const routeModels = [...new Set((allmodelData || []).filter(r => r["路線"] === routeVal).map(r => r["車両形式"]))].filter(Boolean);
+  const companyModels = companyVal
+    ? [...new Set((allmodelData || []).filter(r => r["路線"] === companyVal).map(r => r["車両形式"]))].filter(Boolean)
+    : [];
 
-  if (!models.length) {
-    list.innerHTML = '<p class="modal-loading">この路線の車両形式データがありません</p>';
-  } else {
-    list.innerHTML = models.map((m, i) => `
-        <div class="car-search-result" data-i="${i}">
+  // 形式カード1枚分（「その他列車」「← 路線の形式に戻る」も各形式と同じ見た目）
+  const cardHtml = (label, imgSrc) => `
+        <div class="car-search-result">
           <div class="csr-main">
-            <img class="csr-icon" src="${resolveTrainImage({ 車両形式: m }, routeVal)}" loading="lazy"
+            <img class="csr-icon" src="${imgSrc}" loading="lazy"
                  onerror="this.onerror=null;this.src='${FALLBACK_TRAIN_IMAGE}';">
             <div class="csr-info">
-              <div class="csr-header"><span>${m}</span></div>
+              <div class="csr-header"><span>${label}</span></div>
             </div>
           </div>
         </div>
-      `).join("");
+      `;
 
-    list.querySelectorAll(".car-search-result").forEach((el, i) => {
-      el.onclick = () => {
-        const modelSelect = document.getElementById("model");
-        modelSelect.value = models[i];
-        modelSelect.dispatchEvent(new Event("change", { bubbles: true }));
-        closeHistoryModal();
-      };
-    });
+  function pickModel(m) {
+    const modelSelect = document.getElementById("model");
+    // 会社共通の形式は裏の select に無いことがあるので、無ければ追加してから選ぶ
+    if (![...modelSelect.options].some(o => o.value === m)) {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      modelSelect.appendChild(opt);
+    }
+    modelSelect.value = m;
+    modelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    closeHistoryModal();
   }
+
+  // 路線の形式一覧（一番上に「その他列車」）
+  function renderRouteList() {
+    const body = routeModels.length
+      ? routeModels.map(m => cardHtml(m, resolveTrainImage({ 車両形式: m }, routeVal))).join("")
+      : '<p class="modal-loading">この路線の車両形式データがありません</p>';
+    list.innerHTML = cardHtml("その他列車", FALLBACK_TRAIN_IMAGE) + body;
+    const cards = list.querySelectorAll(".car-search-result");
+    cards[0].onclick = renderCompanyList; // 一番上の「その他列車」
+    routeModels.forEach((m, i) => { cards[i + 1].onclick = () => pickModel(m); });
+  }
+
+  // 会社共通の形式一覧（一番上に「← 路線の形式に戻る」）
+  function renderCompanyList() {
+    const body = companyModels.length
+      ? companyModels.map(m => cardHtml(m, resolveTrainImage({ 車両形式: m }, routeVal))).join("")
+      : '<p class="modal-loading">この会社のその他列車はまだ登録されていません</p>';
+    list.innerHTML = cardHtml("← 路線の形式に戻る", FALLBACK_TRAIN_IMAGE) + body;
+    const cards = list.querySelectorAll(".car-search-result");
+    cards[0].onclick = renderRouteList;
+    companyModels.forEach((m, i) => { cards[i + 1].onclick = () => pickModel(m); });
+  }
+
+  renderRouteList();
 
   document.getElementById("historyModalOverlay").classList.add("show");
 }
