@@ -1,4 +1,10 @@
-// version: 1.63.0
+// version: 1.63.1
+// 1.63.1: 行先が路線外の直通列車の方面判定を修正（学研都市線の新三田行きが候補に出なかった不具合）。
+//         ①viaThroughServiceMatchesDirection／circularViaThroughServiceMatchesDirection：
+//           行先が届くvia_が複数ある場合に最初の1件だけで決めない（進行方向のvia_が届けば通す、
+//           反対方向だけ届く場合に限り除外）。②isStationReachableViaChain：深さ制限（既定2段）を
+//           追加。無制限だと路線網がほぼ全域つながってしまい、どのvia_からでもどの行先にも
+//           届いて方面判定が意味をなさなくなるため。
 // 1.63.0: 路線×日付のダイヤ上書き（dia_admin の日別ダイヤ上書き。dayrule.js 1.2.0／diagram_static.js 1.5.0）に対応。
 //         ①isWeekendType(d, holidaySet, ctx) に省略可の ctx={company, route} を追加（上書きが weekday/holiday ならそれに従う）。②乗車駅の候補（getDiagramCandidates）で、
 //         曜日区分の判定に ctx を渡す。上書きが weekday/holiday の日は臨時ダイヤの日にせず（定期のその種別だけ）、dia:名前 の日はその臨時ダイヤ＋その日の臨時列車だけを候補にする。
@@ -1434,8 +1440,16 @@ function findViaNeighborRawIdx(rawNames, viaRawIdx) {
   return viaRawIdx; // 見つからなければ妥協でそのまま
 }
 
-function isStationReachableViaChain(routeName, boundNameTrim, visited) {
+// via_の先の路線を辿って行先の駅に届くか調べる。深さ制限付き：直通列車は最大でも
+// この路線→直通先→さらにその先（2段）までしか走らないため、それ以上遠回りの経路
+// （例：学研都市線から大和路線→おおさか東線→環状線→神戸線→宝塚線と回って新三田に
+// 届く）は直通とは見なさない。深さ無制限だと関西の路線網はほぼ全域つながってしまい、
+// どのvia_からでもどの行先にも届いてしまって方面判定が意味をなさなくなる。
+// depth はこの路線からあと何段先まで辿るか（既定2）。
+function isStationReachableViaChain(routeName, boundNameTrim, visited, depth) {
   if (!routeName || visited.has(routeName)) return false;
+  if (depth === undefined) depth = 2;
+  if (depth < 0) return false;
   visited.add(routeName);
 
   const rows = (allstationData || []).filter(r => r["路線"] === routeName);
@@ -1443,11 +1457,12 @@ function isStationReachableViaChain(routeName, boundNameTrim, visited) {
   const found = stations.some(s => s && !isViaEntry(s) &&
     (s === boundNameTrim || boundNameTrim.includes(s) || s.includes(boundNameTrim)));
   if (found) return true;
+  if (depth === 0) return false;
 
   for (const r of rows) {
     const name = r["駅名"];
     if (isViaEntry(name)) {
-      if (isStationReachableViaChain(viaTargetRoute(name), boundNameTrim, visited)) return true;
+      if (isStationReachableViaChain(viaTargetRoute(name), boundNameTrim, visited, depth - 1)) return true;
     }
   }
   return false;
@@ -2000,6 +2015,9 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
     const bTrim = String(boundName || "").trim();
     if (!bTrim) return null;
 
+    // 行先が届くvia_が複数ある場合、最初の1件だけで決めない（非環状版と同じ不具合）。
+    // 選んでいる方面のvia_が届けば通す。反対方面のvia_だけが届く場合に限り除外する。
+    let wrongWayOnly = false;
     for (let i = 0; i < rawRowNames.length; i++) {
       if (!isViaEntry(rawRowNames[i])) continue;
       const targetRoute = viaTargetRoute(rawRowNames[i]);
@@ -2015,9 +2033,10 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
       const wantsOuter = dirVal === "__outer__";
       const dirGoesForward = reversed ? !wantsOuter : wantsOuter;
 
-      return viaGoesForward === dirGoesForward;
+      if (viaGoesForward === dirGoesForward) return true;
+      wrongWayOnly = true;
     }
-    return null;
+    return wrongWayOnly ? false : null;
   }
 
   // 行先が直通先（この路線の駅リストには無い駅）の場合、その行先がどのvia_の
@@ -2030,6 +2049,10 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
     const bTrim = String(boundName || "").trim();
     if (!bTrim) return null;
 
+    // 行先が届くvia_が複数ある場合、最初の1件だけで決めない（例：学研都市線の新三田行きは
+    // 木津側のvia_JR大和路線の連鎖でも届いてしまい、後ろ向きと誤判定して除外されていた）。
+    // 進行方向のvia_が届けば通す。反対方向のvia_だけが届く場合に限り除外する。
+    let wrongWayOnly = false;
     for (let i = 0; i < rawRowNames.length; i++) {
       if (!isViaEntry(rawRowNames[i])) continue;
       const targetRoute = viaTargetRoute(rawRowNames[i]);
@@ -2039,9 +2062,10 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
 
       const neighborIdx = findViaNeighborRawIdx(rawRowNames, i);
       const viaGoesForward = neighborIdx > boardRawIdx;
-      return viaGoesForward === dirGoesForward;
+      if (viaGoesForward === dirGoesForward) return true;
+      wrongWayOnly = true;
     }
-    return null; // 対応するvia_が見つからない＝判定不能
+    return wrongWayOnly ? false : null; // どこにも届かなければ判定不能
   }
 
   function computeMatchesDirection(bIndex, b) {
