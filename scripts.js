@@ -1,4 +1,8 @@
-// version: 1.63.1
+// version: 1.63.2
+// 1.63.2: 直通列車の方面判定の追加修正（サンライズ瀬戸が岡山・児島で候補に出なかった不具合）。
+//         via_の隣の実駅が乗車駅そのもののとき、via_自体の位置で方向を判定するようにした
+//         （viaThroughServiceMatchesDirection）。岡山の瀬戸大橋線は乗車駅に隣接するため
+//         neighborIdx === boardRawIdx になって後ろ向きと誤判定されていた。
 // 1.63.1: 行先が路線外の直通列車の方面判定を修正（学研都市線の新三田行きが候補に出なかった不具合）。
 //         ①viaThroughServiceMatchesDirection／circularViaThroughServiceMatchesDirection：
 //           行先が届くvia_が複数ある場合に最初の1件だけで決めない（進行方向のvia_が届けば通す、
@@ -2061,7 +2065,10 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
       if (!found) continue; // この直通先はこのvia_の路線（の先）には無い
 
       const neighborIdx = findViaNeighborRawIdx(rawRowNames, i);
-      const viaGoesForward = neighborIdx > boardRawIdx;
+      // 隣の実駅が乗車駅そのもののとき（via_が乗車駅に隣接。例：岡山の瀬戸大橋線）は
+      // neighborIdx === boardRawIdx になって「後ろ向き」と誤判定されるため、その場合は
+      // via_自体の位置（i）で判定する。
+      const viaGoesForward = neighborIdx === boardRawIdx ? i > boardRawIdx : neighborIdx > boardRawIdx;
       if (viaGoesForward === dirGoesForward) return true;
       wrongWayOnly = true;
     }
