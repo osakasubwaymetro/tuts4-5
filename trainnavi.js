@@ -1,4 +1,6 @@
-// trainnavi.js v1.13.0
+// trainnavi.js v1.13.1
+// 1.13.1: 停止位置付近（最終フェーズ）の両数連呼の間を、0.3秒→0.5秒→0.3秒…の交互に（ユーザー要望）。
+//        1回で16回分を予約再生し、終わったらすぐ次を続ける。停車したら従来どおり止まる。
 // 1.13.0: 発車アナウンス「次は/□/停車」の発動条件を、時間（発車後30秒以内）から速度に変更（ユーザー要望）。
 //        停車中に観測した最低速度（ほぼ0）から10km/h上がったら発動する。絶対値の10km/hではないので、
 //        停車接近時などに誤って発車扱いしない。発車直後の信号停止で30秒過ぎて言い逃すこともなくなる。
@@ -341,10 +343,11 @@
     if (phase === "depart") return name ? ["次は", name, "停車"] : null; // 次は/□/停車
     if (phase === "brake") return ["停車", "停車", "停車", "停車"];       // 停車/停車/停車/停車（4コール）
     if (phase === "pfend") return [c, "停車", c, "停車"];                // n両/停車 ×2サイクル
-    if (phase === "mid") return [c, c];                                   // n両/n両
+    if (phase === "mid") return Array(16).fill(c);                        // n両連呼（間は MID_GAPS で交互）
     return null;
   }
-  const partsText = parts => parts.join("、") + "。"; // 端末の音声に切り替える時の読み
+  const MID_GAPS = [0.3, 0.5]; // 最終フェーズの連呼の間（秒）。0.3→0.5→0.3…と交互に入れる
+  const partsText = parts => (parts.length > 4 && parts.every(p => p === parts[0]) ? [parts[0], parts[0]] : parts).join("、") + "。"; // 端末の音声に切り替える時の読み（連呼は2回分だけ）
   const trimMemo = new WeakMap();
   function trimInfo(buf) { // 前後の無音を詰めた再生範囲（秒）
     let r = trimMemo.get(buf); if (r) return r;
@@ -359,13 +362,13 @@
     trimMemo.set(buf, r); return r;
   }
   // デコード済みのパーツを、AudioContext の時刻で隙間なく予約して鳴らす
-  function playParts(bufs, parts) {
+  function playParts(bufs, parts, gaps) {
     try {
       cancelSpeech();
       const ctx = nv.audio, list = []; let t = ctx.currentTime + 0.03;
-      bufs.forEach(buf => {
+      bufs.forEach((buf, i) => {
         const tr = trimInfo(buf), src = ctx.createBufferSource(); src.buffer = buf; src.connect(pipAudioTarget());
-        src.start(t, tr.off, tr.dur); t += tr.dur + PART_GAP; list.push(src);
+        src.start(t, tr.off, tr.dur); t += tr.dur + (gaps ? gaps[i % gaps.length] : PART_GAP); list.push(src);
       });
       const last = list[list.length - 1];
       nv.speaking = true; nv.spokenAnything = true; nv.lastSaid = parts.join("/") + "（合成）";
@@ -387,7 +390,7 @@
     } catch (e) { nv.speaking = false; }
   }
   // 背景などで、すぐ鳴らせない時の再生（1.7.0）: AudioContext を起こし、デコード済みが無ければキャッシュから読んで、合成音声で鳴らす。無理な時だけ端末の音声
-  async function saySynthSlow(parts) {
+  async function saySynthSlow(parts, gaps) {
     const my = nv.sayTok = (nv.sayTok || 0) + 1;
     nv.speaking = true; // 待っている間に次の注意喚起が重なって鳴らないように
     let ok = false;
@@ -404,20 +407,20 @@
         bufs.push(buf);
       }
       if (nv.sayTok !== my) return; // もっと新しい再生が始まった
-      if (bufs.length === parts.length && nv.audio.state === "running") ok = playParts(bufs, parts);
+      if (bufs.length === parts.length && nv.audio.state === "running") ok = playParts(bufs, parts, gaps);
     } catch (e) { /* 端末の音声へ */ }
     if (nv.sayTok !== my) return;
     if (!ok) { ttsPump(); sayDefault(partsText(parts)); }
   }
-  function say(parts) {
+  function say(parts, gaps) {
     if (!nv.voiceOn) return;
     if (!Array.isArray(parts)) parts = [String(parts)];
     if (!parts.length) return;
     // 合成音声API: パーツが全部デコード済みならすぐ再生。足りない・AudioContext が止まっている時は saySynthSlow（キャッシュから読んで再生を試みる）
     if (ttsEnabled() && nv.audio) {
       const bufs = parts.map(t => tts.mem.get(t));
-      if (bufs.every(Boolean) && nv.audio.state === "running" && playParts(bufs, parts)) { nv.sayTok = (nv.sayTok || 0) + 1; return; }
-      saySynthSlow(parts);
+      if (bufs.every(Boolean) && nv.audio.state === "running" && playParts(bufs, parts, gaps)) { nv.sayTok = (nv.sayTok || 0) + 1; return; }
+      saySynthSlow(parts, gaps);
       return;
     }
     sayDefault(partsText(parts));
@@ -896,9 +899,8 @@
     else if (phase === "brake") { if (once("brake:" + k)) say(partsFor("brake", nextName, cars)); }
     else if (phase === "pfend") { if (once("pfend:" + k)) say(partsFor("pfend", nextName, cars)); }
     else if (phase === "mid") {
-      // 停まるまで繰り返す（前の発声が終わってから）
-      const now = Date.now();
-      if (!nv.speaking && now - (nv.lastMid || 0) > 2500) { nv.lastMid = now; say(partsFor("mid", nextName, cars)); }
+      // 停まるまで繰り返す（前の連呼が終わったらすぐ次を続ける。間は 0.3/0.5 秒の交互）
+      if (!nv.speaking) say(partsFor("mid", nextName, cars), MID_GAPS);
     } else if (phase === "stopped" || phase === "end") {
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
     }
