@@ -1,4 +1,5 @@
-// trainnavi.js v1.13.2
+// trainnavi.js v1.13.3
+// 1.13.3: 最終フェーズ連呼の間を0.3秒/2秒の交互に。読み違え防止のため「所定停目n」をひらがな「しょていていもくn」に（ユーザー要望）。
 // 1.13.2: 最終フェーズの連呼を「n両」から「所定停目n」に変更（ユーザー要望）。両数未設定の時は従来どおり「停車」。
 // 1.13.1: 停止位置付近（最終フェーズ）の両数連呼の間を、0.3秒→0.5秒→0.3秒…の交互に（ユーザー要望）。
 //        1回で16回分を予約再生し、終わったらすぐ次を続ける。停車したら従来どおり止まる。
@@ -344,10 +345,10 @@
     if (phase === "depart") return name ? ["次は", name, "停車"] : null; // 次は/□/停車
     if (phase === "brake") return ["停車", "停車", "停車", "停車"];       // 停車/停車/停車/停車（4コール）
     if (phase === "pfend") return [c, "停車", c, "停車"];                // n両/停車 ×2サイクル
-    if (phase === "mid") return Array(16).fill(cars ? "所定停目" + cars : "停車"); // 所定停目n連呼（間は MID_GAPS で交互）
+    if (phase === "mid") return Array(16).fill(cars ? "しょていていもく" + cars : "停車"); // しょていていもくn連呼（間は MID_GAPS で交互）
     return null;
   }
-  const MID_GAPS = [0.3, 0.5]; // 最終フェーズの連呼の間（秒）。0.3→0.5→0.3…と交互に入れる
+  const MID_GAPS = [0.3, 2]; // 最終フェーズの連呼の間（秒）。0.3→2→0.3…と交互に入れる
   const partsText = parts => (parts.length > 4 && parts.every(p => p === parts[0]) ? [parts[0], parts[0]] : parts).join("、") + "。"; // 端末の音声に切り替える時の読み（連呼は2回分だけ）
   const trimMemo = new WeakMap();
   function trimInfo(buf) { // 前後の無音を詰めた再生範囲（秒）
@@ -900,7 +901,7 @@
     else if (phase === "brake") { if (once("brake:" + k)) say(partsFor("brake", nextName, cars)); }
     else if (phase === "pfend") { if (once("pfend:" + k)) say(partsFor("pfend", nextName, cars)); }
     else if (phase === "mid") {
-      // 停まるまで繰り返す（前の連呼が終わったらすぐ次を続ける。間は 0.3/0.5 秒の交互）
+      // 停まるまで繰り返す（前の連呼が終わったらすぐ次を続ける。間は 0.3/2 秒の交互）
       if (!nv.speaking) say(partsFor("mid", nextName, cars), MID_GAPS);
     } else if (phase === "stopped" || phase === "end") {
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
