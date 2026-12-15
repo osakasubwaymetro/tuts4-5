@@ -1,4 +1,6 @@
-// trainpos.js v1.47.2
+// trainpos.js v1.48.0
+// 1.48.0: 車番投稿で連結編成も投稿できるようにした。アイコン1つ（単独表示）の列車でも、投稿ダイアログ上部の「編成位置」で2番目・3番目を選んで投稿でき、
+//         表示側も投稿のある編成位置ぶんだけ枠を増やしてアイコンを並べる（実は連結運用だった場合に対応）。
 // 1.47.2: 運用キーを「ID_運番」から「運番」だけにした。再インポートで同じ運番（例：05K・05S・45S）が「休東京メトロC」「平東京メトロC」「平メトロC」などIDの接頭辞だけ違う別運用として並び、同じ列車が2〜3重に描かれていたため。運番が同じ列車は同じ列車なので、IDの違いでは区別しない。運番が違う列車（連結）は従来どおり残す。
 // 1.47.1: 直通で別会社ファイルに同じ列車が載っている場合も1つにする。会社ごとに運用番号が違うため運用キーでは一致しないが、同じ路線・同じ番号・同じ時刻表・同じ曜日区分で会社だけが違う列車は、別会社ファイルに載った同じ列車なのでまとめる。同じ会社ファイル内の重なりは連結の可能性があるので残す。
 // 1.46.0: 路線×日付のダイヤ上書き（dia_admin の日別ダイヤ上書き。dayrule.js 1.2.0／diagram_static.js 1.5.0）に対応。
@@ -795,12 +797,14 @@
     box.style.cssText = "background:#fff;color:#222;width:min(440px,100%);border-radius:14px;padding:16px;box-shadow:0 6px 24px rgba(0,0,0,.3);max-height:90vh;display:flex;flex-direction:column;";
     box.innerHTML = `<style>${POST_CSS}</style><div style="font-weight:700;font-size:16px;margin-bottom:4px;">🚃 車番投稿</div>
       <div style="font-size:12px;color:#666;margin-bottom:8px;">${esc(route)} 運番${esc(train.unban || "")}（${esc(dk)}）・${pos}番目の編成${train.trainNumber ? "・" + esc(train.trainNumber) : ""}</div>
+      <div style="display:flex;gap:6px;margin-bottom:8px;">${[1,2,3].map(i=>`<button type="button" data-pos="${i}" class="tpPosBtn" style="flex:1;padding:8px;border-radius:8px;font-size:14px;font-weight:700;border:1.5px solid ${i===pos?"#1e6fd9":"#ccc"};background:${i===pos?"#EAF2FF":"#fafafa"};color:#222;">${i}番目の編成</button>`).join("")}</div>
       <div id="tpPostSel" style="font-size:13px;font-weight:700;color:#1e6fd9;min-height:18px;margin-bottom:6px;"></div>
       <div id="tpPostBody" style="flex:1;overflow:auto;min-height:120px;-webkit-overflow-scrolling:touch;"></div>
       <div id="tpPostMsg" style="font-size:12px;min-height:16px;margin:6px 0;color:#666;"></div>
       <button type="button" id="tpPostGo" disabled style="display:block;width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;font-weight:700;background:#1e6fd9;color:#fff;opacity:.5;">投稿する</button>
       <button type="button" id="tpPostCancel" style="display:block;width:100%;margin-top:8px;padding:11px;border:0;border-radius:10px;font-size:15px;background:transparent;color:#666;">キャンセル</button>`;
     ov.appendChild(box); document.body.appendChild(ov);
+    box.querySelectorAll(".tpPosBtn").forEach(b => { b.onclick = () => { const np = +b.dataset.pos; if (np !== pos) openPostDialog(train, serviceDate, np); }; });
     ov.onclick = e => { if (e.target === ov) ov.remove(); };
     box.querySelector("#tpPostCancel").onclick = () => ov.remove();
     const msg = box.querySelector("#tpPostMsg"), body = box.querySelector("#tpPostBody"), go = box.querySelector("#tpPostGo"), selLbl = box.querySelector("#tpPostSel");
@@ -1887,6 +1891,11 @@
       });
       let n = p.members.length;
       recs.forEach(f => { if (f.count > n) n = f.count; });
+      // 車番投稿が2番目以降の編成位置にある場合も枠を増やす（アイコン1つでも実は連結運用だった場合。1.48.0）
+      for (let j = n + 1; j <= 4; j++) {
+        const a = p.members[Math.min(j - 1, p.members.length - 1)];
+        if (a && postFm(a.train, a.serviceDate, j)) n = j;
+      }
       const assigned = new Array(n).fill(null);
       recs.forEach(f => {
         let s = (f.pos > 0 ? f.pos : 1) - 1;
