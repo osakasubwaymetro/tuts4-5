@@ -1,4 +1,6 @@
-// trainpos.js v1.48.0
+// trainpos.js v1.48.1
+// 1.48.1: 折り返しで編成の前後が逆に表示される問題を修正。車番投稿・乗車記録の編成位置(pos)は投稿・乗車した列車の進行方向で「前から何番目か」なので、
+//         表示中の列車が逆方向なら枠の並びを反転して当てる（投稿した列車はtrainNoから、乗車記録は一致した列車から方向を判定）。
 // 1.48.0: 車番投稿で連結編成も投稿できるようにした。アイコン1つ（単独表示）の列車でも、投稿ダイアログ上部の「編成位置」で2番目・3番目を選んで投稿でき、
 //         表示側も投稿のある編成位置ぶんだけ枠を増やしてアイコンを並べる（実は連結運用だった場合に対応）。
 // 1.47.2: 運用キーを「ID_運番」から「運番」だけにした。再インポートで同じ運番（例：05K・05S・45S）が「休東京メトロC」「平東京メトロC」「平メトロC」などIDの接頭辞だけ違う別運用として並び、同じ列車が2〜3重に描かれていたため。運番が同じ列車は同じ列車なので、IDの違いでは区別しない。運番が違う列車（連結）は従来どおり残す。
@@ -723,6 +725,27 @@
 
   /* ---------- 車番投稿（1.41.0） ---------- */
   const postKey = (diaId, unban, pos) => `${diaId}|${unban}|${pos}`;
+  // 列車の進行方向（この路線の駅並びで index が増える向き=+1、減る向き=-1）。判定できなければ0
+  const _dirMemo = new WeakMap();
+  function trainDirSign(train) {
+    if (!train || !st.ctx || !Array.isArray(train.stops)) return 0;
+    const memo = _dirMemo.get(train);
+    if (memo && memo.route === st.ctx.routeVal) return memo.sign;
+    let sign = 0;
+    try {
+      const idxOf = routeInfo(st.ctx).idxOf;
+      const on = train.stops.map(sp => idxOf.get(sp.s)).filter(v => v != null);
+      if (on.length >= 2) sign = Math.sign(on[on.length - 1] - on[0]);
+    } catch (e) { sign = 0; }
+    _dirMemo.set(train, { route: st.ctx.routeVal, sign });
+    return sign;
+  }
+  // 車番投稿した列車（trainNo）の進行方向。運用内の列車から探す
+  function postDirSign(diaId, unban, trainNo) {
+    if (!trainNo || !Array.isArray(st.trains)) return 0;
+    const t = st.trains.find(x => x.diaId === diaId && (x.unban || "") === unban && String(x.trainNumber || "") === String(trainNo));
+    return t ? trainDirSign(t) : 0;
+  }
   function fetchPosts(dk) {
     st.posts = st.posts || new Map();
     let e = st.posts.get(dk);
@@ -734,7 +757,7 @@
       .then(j => {
         if (!j || !j.ok || !Array.isArray(j.posts)) return;
         const idx = new Map(); // 時系列順に来るので、後のものが同じキーを上書き＝最後の1件
-        j.posts.forEach(x => { const pos = parseInt(x.pos, 10) || 1; idx.set(postKey(String(x.diaId || ""), String(x.unban || ""), pos), { model: String(x.model || ""), number: String(x.number || ""), ts: x.ts }); });
+        j.posts.forEach(x => { const pos = parseInt(x.pos, 10) || 1; idx.set(postKey(String(x.diaId || ""), String(x.unban || ""), pos), { model: String(x.model || ""), number: String(x.number || ""), ts: x.ts, trainNo: String(x.trainNo || "") }); });
         const sig = JSON.stringify([...idx.entries()]);
         e.idx = idx; e.ok = true;
         if (sig !== e.sig) { e.sig = sig; if (st.on) renderLayer(); }
@@ -762,7 +785,7 @@
     const sv = idx && idx.get(key);
     const x = loc || sv;
     if (!x || (!x.model && !x.number)) return null;
-    return { model: x.model, number: x.number, pos, count: 0, fromPost: true };
+    return { model: x.model, number: x.number, pos, count: 0, fromPost: true, dirSign: postDirSign(train.diaId, train.unban || "", x.trainNo) };
   }
   // 車番投稿ダイアログ（1.42.0）: index.html の乗車投稿と同じ選び方（形式→編成のアイコン一覧／🔍車両検索）
   const POST_CSS = `#tpPostDlg .csr{background:#fff;border:1.5px solid #E3E8F0;border-radius:10px;padding:8px 10px;margin-bottom:8px;cursor:pointer}
@@ -919,7 +942,7 @@
       fetch(POSTS_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
         .then(() => {
           st.localPosts = st.localPosts || [];
-          st.localPosts.push({ dk, key: postKey(payload.diaId, payload.unban, pos), model, number, at: Date.now() });
+          st.localPosts.push({ dk, key: postKey(payload.diaId, payload.unban, pos), model, number, trainNo: payload.trainNo, at: Date.now() });
           const e = st.posts && st.posts.get(dk); if (e) e.at = 0; // 次の描画で取り直す
           ov.remove();
           if (st.on) renderLayer();
@@ -962,7 +985,7 @@
           const number = splitSlash(r["車番"])[0] || "";
           if (!model && !number) return;
           const cnt = parseInt(r["連結編成数"], 10) || 0, pos = parseInt(r["乗車位置"], 10) || 0;
-          const k = model + "\u0001" + number + "\u0001" + pos + "\u0001" + cnt;
+          const k = model + "\u0001" + number + "\u0001" + pos + "\u0001" + cnt + "\u0001" + trainDirSign(train);
           tally.set(k, (tally.get(k) || 0) + 1);
         });
       });
@@ -972,7 +995,7 @@
   }
   function fmFromKey(key) {
     const b = key.split("\u0001");
-    return { model: b[0], number: b[1], pos: Number(b[2]) || 0, count: Number(b[3]) || 0 };
+    return { model: b[0], number: b[1], pos: Number(b[2]) || 0, count: Number(b[3]) || 0, dirSign: Number(b[4]) || 0 };
   }
 
   // 自分の列車に記録が無くても、同じ運用（sheetKey）の他の列車に記録があれば、その編成を使う
@@ -987,7 +1010,7 @@
       if (t.sheetKey !== train.sheetKey) return;
       const f = findFormation(t, serviceDate, ridesIdx);
       if (!f) return;
-      const k = f.model + "\u0001" + f.number + "\u0001" + f.pos + "\u0001" + f.count;
+      const k = f.model + "\u0001" + f.number + "\u0001" + f.pos + "\u0001" + f.count + "\u0001" + (f.dirSign || 0);
       tally.set(k, (tally.get(k) || 0) + 1);
     });
     let result = null;
@@ -1900,14 +1923,17 @@
       recs.forEach(f => {
         let s = (f.pos > 0 ? f.pos : 1) - 1;
         if (s >= n) s = n - 1;
+        // 記録した列車と表示中の列車が逆方向なら、編成の前後は逆になる（折り返し対応 1.48.1）
+        if (f.dirSign && p.sign && f.dirSign !== p.sign) s = n - 1 - s;
         if (!assigned[s]) assigned[s] = f;
       });
       // 乗車記録が無い枠は、車番投稿があればそれを使う（優先順位: 乗車記録 ＞ 車番投稿 ＞ 所定形式）
       for (let j = 0; j < n; j++) {
-        if (assigned[j]) continue;
         const a = p.members[Math.min(j, p.members.length - 1)];
         const pf = a && postFm(a.train, a.serviceDate, j + 1);
-        if (pf) assigned[j] = pf;
+        if (!pf) continue;
+        const s = (pf.dirSign && p.sign && pf.dirSign !== p.sign) ? n - 1 - j : j;
+        if (!assigned[s]) assigned[s] = pf;
       }
       return { n, assigned };
     };
