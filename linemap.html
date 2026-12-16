@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.48 -->
+<!-- version: 1.33.50 -->
+<!-- 1.33.50: エリア〜路線の選択ボックスに「現在乗車中の路線に切替」ボタンを追加。自分の最新投稿（乗車記録）の路線へ切り替える -->
 <!-- 1.33.47: trainnavi.js 1.13.3（最終フェーズ連呼の間を0.3秒/2秒交互・「しょていていもくn」表記に） -->
 <!-- 1.33.46: trainnavi.js 1.13.2（最終フェーズの連呼を「所定停目n」に） -->
 <!-- 1.33.45: trainnavi.js 1.13.1（最終フェーズの両数連呼の間を0.3秒/0.5秒の交互に） -->
@@ -619,6 +620,7 @@
     <label>路線</label>
     <select id="mapRoute" style="display:none;"><option value="">選択してください</option></select>
     <button type="button" id="mapRouteBtn" class="picker-trigger-btn placeholder" onclick="openRoutePicker()">選択してください</button>
+    <button type="button" id="mapLatestRideBtn" class="picker-trigger-btn" onclick="switchToLatestRideRoute()">現在乗車中の路線に切替</button>
   </div>
 
   <div id="trainposBar" class="tp-bar"></div>
@@ -934,6 +936,30 @@ async function jumpToRoute(routeName, fromStation) {
   saveSelection();
   // 直通ラベル・乗換から飛んだ時は、飛んだ元の駅（直通先・乗換先の路線にも載っている同じ駅）が見える位置までずらす
   if (fromStation) scrollToStation(fromStation);
+}
+// 自分の最新投稿（乗車記録）の路線へ切り替える
+async function switchToLatestRideRoute() {
+  const btn = document.getElementById("mapLatestRideBtn");
+  if (btn) btn.disabled = true;
+  try {
+    let rides = null;
+    try {
+      const res = await fetch(RIDES_GAS_URL);
+      const raw = await res.json();
+      if (Array.isArray(raw)) rides = raw.filter(r => String(r["ユーザー名"]) === String(username));
+    } catch (e) { /* キャッシュにフォールバック */ }
+    if (!rides || !rides.length) rides = readLocalCache("tuts4_show_cache_" + username);
+    if (!rides || !rides.length) { alert("乗車記録が見つかりませんでした"); return; }
+    const t = r => { const d = new Date(String(r["時刻"] || "").replace(" ", "T")); return isNaN(d) ? 0 : d.getTime(); };
+    const latest = rides.slice().sort((a, b) => t(b) - t(a))[0];
+    const route = latest["路線"];
+    if (!route) { alert("最新の乗車記録に路線がありませんでした"); return; }
+    // マスタ読み込み待ち（最大5秒）
+    for (let i = 0; i < 50 && !allstationData.length; i++) await new Promise(r => setTimeout(r, 100));
+    await jumpToRoute(route, latest["乗車駅"] || "");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 function scrollToStation(stationName) {
   const find = () => [...document.querySelectorAll("#mapResult .rt-name[data-xst]")]
