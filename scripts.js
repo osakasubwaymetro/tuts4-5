@@ -1,4 +1,9 @@
-// version: 1.63.4
+// version: 1.63.5
+// 1.63.5: 車番投稿済みの候補を選んだ時の自動入力を連結（併結）候補にも対応。
+//         従来は併結候補だと autofillFormationFromToday を呼ばず車番が入らなかった。
+//         現在の乗車位置（前から何個目）に対応する編成位置の投稿・乗車記録を探して入れ、
+//         乗車位置を変えたらその位置の編成に車番・形式を差し替える（手で直した車番は上書きしない。
+//         その位置の投稿が無ければ、自動で入れた分だけ消して前の位置の編成を残さない）。
 // 1.63.4: 「過去の乗車記録から選ぶ」のダイヤ候補で、相互直通により他路線・他会社ファイルに
 //         同じ運用・同じ中身が重複していると、選んだ時の連結編成数がデータ数ぶん（5など）に
 //         水増しされていたのを修正。mergeCoupledDiagram で、運番・列車番号・種別・行先が
@@ -727,6 +732,7 @@ document.querySelectorAll(".step-btn").forEach(b => {
       const cnt = Number(document.getElementById("formCount").value) || 1;
       sel.value = String(Math.max(1, Math.min(cnt, (Number(sel.value) || 1) + d)));
       updateStepperUI();
+      if (typeof onFormPosChanged === "function") onFormPosChanged(); // 乗車位置に対応する編成に車番を差し替える（1.63.5）
     }
     if (typeof saveDraft === "function") saveDraft();
   });
@@ -752,7 +758,12 @@ document.getElementById("formCount")?.addEventListener("change", e => {
   rebuildFormPos();
 });
 
+document.getElementById("formPos")?.addEventListener("change", () => {
+  updateStepperUI();
+  if (typeof onFormPosChanged === "function") onFormPosChanged(); // 乗車位置に対応する編成に車番を差し替える（1.63.5）
+});
 document.getElementById("route").addEventListener("change", () => {
+  if (typeof clearAutoFormationCandidate === "function") clearAutoFormationCandidate();
   resetRideBlocksToOne();
   updateCoupleButtonVisibility();
   updateFormationBoxVisibility();
@@ -2300,7 +2311,7 @@ function mergeCoupledDiagram(list, noMerge) {
       out.push({
         ...first,
         isExtra: members.some(m => m.isExtra),
-        coupled: members.map(m => ({ type: m.type, bound: m.bound, unban: m.unban, trainNumber: m.trainNumber }))
+        coupled: members.map(m => ({ type: m.type, bound: m.bound, unban: m.unban, trainNumber: m.trainNumber, diagId: m.diagId, diagCompany: m.diagCompany }))
       });
       rest.forEach(c => out.push(c));
     } else {
@@ -2506,6 +2517,7 @@ function applyHistoryCandidate(c) {
         setFormCount(c.coupled.length);
       }
       closeHistoryModal();
+      autofillFormationFromToday(c); // 連結でも、乗車位置に対応する編成が投稿済みなら入れる（1.63.5）
       return;
     }
 
@@ -2550,6 +2562,7 @@ function applyHistoryCandidate(c) {
     }
   }
 
+  clearAutoFormationCandidate(); // ダイヤ候補でないものを選んだら、乗車位置変更での差し替え対象から外す
   closeHistoryModal();
 }
 
@@ -2599,7 +2612,7 @@ function _unitTrips(rows) {
 }
 
 // 今日（運行日）の他の人の投稿から、この運用の編成を探す。見つからなければ null
-async function findTodayFormationForUnit(diagId, unban, allRides, diagCompany) {
+async function findTodayFormationForUnit(diagId, unban, allRides, diagCompany, pos) {
   const rows = await fetchDiagramSheet(diagId, unban, undefined, diagCompany);
   if (!rows || !rows.length) return null;
   const now = getEffectiveNow();
@@ -2613,7 +2626,7 @@ async function findTodayFormationForUnit(diagId, unban, allRides, diagCompany) {
     if (!idx.has(k)) idx.set(k, []);
     idx.get(k).push({ r, d });
   });
-  let best = null;
+  let best = null, bestPos = null; // bestPos: 乗車位置が一致する投稿（連結の位置ごとの編成用。1.63.5）
   _unitTrips(rows).forEach(trip => {
     trip.stops.forEach(sp => {
       [sp.a, sp.d].forEach(sec => {
@@ -2630,11 +2643,14 @@ async function findTodayFormationForUnit(diagId, unban, allRides, diagCompany) {
           const model = _splitSlash1(r["車両形式"])[0] || "";
           const number = cleanFormationNumber(_splitSlash1(r["車番"])[0] || "");
           if (!model && !number) return;
-          if (!best || d >= best.d) best = { d, model, number, count: parseInt(r["連結編成数"], 10) || 0 };
+          const hit = { d, model, number, count: parseInt(r["連結編成数"], 10) || 0, ridePos: parseInt(r["乗車位置"], 10) || 0 };
+          if (!best || d >= best.d) best = hit;
+          if (pos && hit.ridePos === pos && (!bestPos || d >= bestPos.d)) bestPos = hit;
         });
       });
     });
   });
+  if (bestPos) return { ...bestPos, posMatch: true };
   return best;
 }
 
@@ -2695,34 +2711,110 @@ async function findPostedFormation(diagId, unban, pos) {
   return { model, number: cleanFormationNumber(String(hit.number || "")), count: 0, fromPost: true };
 }
 
-async function autofillFormationFromToday(c) {
+// 選んだダイヤ候補と、自動で入れた編成の控え（乗車位置を変えた時の差し替え用。1.63.5）
+// 手で車番・形式を直していたら、乗車位置を変えても上書きしない判定に使う
+let _autoFmCandidate = null;
+let _autoFmApplied = null; // { model, number, pos } 実際にフォームへ入れた値
+function clearAutoFormationCandidate() { _autoFmCandidate = null; _autoFmApplied = null; }
+
+// 候補（単独／連結）の運用一覧。連結は各併結メンバーが1運用。
+// メンバーに diagId が無い場合（走行位置からの入力など）は候補自体の運用だけを見る
+function _autoFmUnits(c) {
+  if (c.coupled && c.coupled.length >= 2) {
+    const units = c.coupled.filter(m => m && m.diagId && m.unban)
+      .map(m => ({ diagId: m.diagId, unban: m.unban, diagCompany: m.diagCompany || c.diagCompany || "" }));
+    if (units.length) return units;
+  }
+  return (c.diagId && c.unban) ? [{ diagId: c.diagId, unban: c.unban, diagCompany: c.diagCompany || "" }] : [];
+}
+
+// 乗車位置 pos に対応する編成を探す。
+// 優先順位は従来どおり 乗車記録（他の人の今日の投稿）＞ 車番投稿。
+// 連結では位置が一致するものだけ使う（別の位置の編成を入れないため）。
+// 探す順は、位置に対応するメンバー（前から pos 個目）を先に、残りのメンバーを後に見る
+// （車番投稿は、どのメンバーの運用キーで上げられているか分からないため）
+async function _findFormationForPos(c, pos) {
+  const units = _autoFmUnits(c);
+  if (!units.length) return null;
+  const coupled = !!(c.coupled && c.coupled.length >= 2);
+  const ordered = units.map((u, i) => ({ u, i }))
+    .sort((a, b) => (Math.abs(a.i - (pos - 1)) - Math.abs(b.i - (pos - 1))) || (a.i - b.i))
+    .map(x => x.u);
+  const all = _ridesAllForFormation;
+  if (all && all.length) {
+    for (const u of ordered) {
+      const f = await findTodayFormationForUnit(u.diagId, u.unban, all, u.diagCompany, pos);
+      if (f && f.model && (!coupled || f.posMatch)) return f;
+    }
+  }
+  for (const u of ordered) {
+    const f = await findPostedFormation(u.diagId, u.unban, pos);
+    if (f && f.model) return f;
+  }
+  // 単独候補で位置一致の投稿が無い時は、従来どおり位置1の車番投稿も見る
+  if (!coupled && pos !== 1) {
+    for (const u of ordered) {
+      const f = await findPostedFormation(u.diagId, u.unban, 1);
+      if (f && f.model) return f;
+    }
+  }
+  return null;
+}
+
+async function autofillFormationFromToday(c, opts) {
   try {
-    if (!c || !c.isDiagram || c.coupled || !c.diagId || !c.unban) return; // 運番が分かるダイヤ候補（併結を除く）だけ
-    // 優先順位: 乗車記録（他の人の今日の投稿）＞ 車番投稿
-    let f = null;
-    const all = _ridesAllForFormation;
-    if (all && all.length) f = await findTodayFormationForUnit(c.diagId, c.unban, all, c.diagCompany);
-    if (!f || !f.model) f = await findPostedFormation(c.diagId, c.unban, 1);
-    if (!f || !f.model) return;
+    const fromPosChange = !!(opts && opts.fromPosChange);
+    if (!fromPosChange) { _autoFmCandidate = c; _autoFmApplied = null; } // 運番が分からない候補でも、前の候補は差し替え対象から外す
+    if (!c || !c.isDiagram || !_autoFmUnits(c).length) return; // 運番が分かるダイヤ候補（連結含む）だけ
+    const pos = Number(document.getElementById("formPos")?.value) || 1;
     const modelSel = document.getElementById("model");
-    if (!modelSel || ![...modelSel.options].some(o => o.value === f.model)) return; // この路線の車両形式に無ければ何もしない
+    const numSel = document.getElementById("number");
+    if (!modelSel) return;
+    // 乗車位置の変更時は、手で直した車番・形式を上書きしない
+    // （自動で入れた値のままか、空の時だけ差し替える）
+    if (fromPosChange) {
+      const curModel = modelSel.value || "", curNumber = numSel ? (numSel.value || "") : "";
+      const untouched = (!curModel && !curNumber) ||
+        (_autoFmApplied && curModel === _autoFmApplied.model && curNumber === _autoFmApplied.number);
+      if (!untouched) return;
+    }
+    const f = await _findFormationForPos(c, pos);
+    // 取得中に別の候補へ切り替わっていたら、古い結果で上書きしない
+    if (_autoFmCandidate !== c) return;
+    if (!f || !f.model) {
+      // その位置の投稿が無ければ、自動で入れた前の位置の編成を残さない
+      if (fromPosChange && _autoFmApplied) {
+        modelSel.value = "";
+        modelSel.dispatchEvent(new Event("change", { bubbles: true }));
+        _autoFmApplied = null;
+        showFormationAutoNote(`前から${pos}個目の編成の投稿は見つかりませんでした`);
+      }
+      return;
+    }
+    if (![...modelSel.options].some(o => o.value === f.model)) return; // この路線の車両形式に無ければ何もしない
     modelSel.value = f.model;
     modelSel.dispatchEvent(new Event("change", { bubbles: true })); // 車番の選択肢がこの形式のものに入れ替わる
     let numOk = false;
-    if (f.number) {
-      const numSel = document.getElementById("number");
-      if (numSel && [...numSel.options].some(o => o.value === f.number)) {
-        numSel.value = f.number;
-        numSel.dispatchEvent(new Event("change", { bubbles: true }));
-        numOk = true;
-      }
+    if (f.number && numSel && [...numSel.options].some(o => o.value === f.number)) {
+      numSel.value = f.number;
+      numSel.dispatchEvent(new Event("change", { bubbles: true }));
+      numOk = true;
     }
-    if (f.count > 0 && typeof formationBoxHidden === "function" && !formationBoxHidden()) {
+    _autoFmApplied = { model: f.model, number: numOk ? f.number : "", pos };
+    const coupledCount = (c.coupled && c.coupled.length >= 2) ? c.coupled.length : 0;
+    const count = Math.max(f.count || 0, coupledCount);
+    if (count > 0 && typeof formationBoxHidden === "function" && !formationBoxHidden()) {
       _formCountTouched = true; // 併結の数に合わせ直されないように
-      setFormCount(f.count, Number(document.getElementById("formPos")?.value) || 1);
+      setFormCount(count, pos);
     }
-    showFormationAutoNote(`${f.fromPost ? "車番投稿から入れました：" : "他の人の今日の投稿から入れました："}${f.model}${numOk ? " " + formatFormationLabel(f.number) : ""}${f.count > 1 ? `（${f.count}連結）` : ""}`);
+    showFormationAutoNote(`${f.fromPost ? "車番投稿から入れました：" : "他の人の今日の投稿から入れました："}${f.model}${numOk ? " " + formatFormationLabel(f.number) : ""}${count > 1 ? `（前から${pos}個目／${count}連結）` : ""}`);
   } catch (e) { console.warn("今日の編成の自動入力に失敗:", e); }
+}
+
+// 「前から何個目の編成に乗る？」が変わったら、その位置の編成に車番・形式を差し替える（1.63.5）
+function onFormPosChanged() {
+  if (!_autoFmCandidate) return;
+  autofillFormationFromToday(_autoFmCandidate, { fromPosChange: true });
 }
 
 function showFormationAutoNote(text) {
