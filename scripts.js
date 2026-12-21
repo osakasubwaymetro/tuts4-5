@@ -1,4 +1,9 @@
-// version: 1.63.3
+// version: 1.63.4
+// 1.63.4: 「過去の乗車記録から選ぶ」のダイヤ候補で、相互直通により他路線・他会社ファイルに
+//         同じ運用・同じ中身が重複していると、選んだ時の連結編成数がデータ数ぶん（5など）に
+//         水増しされていたのを修正。mergeCoupledDiagram で、運番・列車番号・種別・行先が
+//         全く同じ候補は1件に dedupe してから併結をまとめる（trainpos 1.47.1/1.47.2 と同じ
+//         考え方）。運番が違う本物の併結は従来どおり残す。
 // 1.63.3: 車両形式ピッカーに「その他列車」を追加。model シートの A列に路線名ではなく会社名を
 //         入れた行（会社共通の列車。例：E001形・E655系・87系・117系銀河）を、その会社の路線で
 //         選べるようにした。一番上の「その他列車」を押すと会社共通の一覧に切り替わり、
@@ -2264,6 +2269,17 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
 // （運番の違うシート同士でも、1つのセルの「/」区切りでも同じ。種別・行先が全く同じでも、同じ時刻なら併結にする。行先が空のものだけ別々のまま残す）
 // 併結の順番は、ダイヤ一覧・シートに出てくる順
 function mergeCoupledDiagram(list, noMerge) {
+  // 相互直通で他路線・他会社ファイルに同じ運用・同じ中身が重複している分は1件にする（1.63.4）。
+  // これをしないと coupled.length がデータ数ぶんに水増しされ、選んだ時の連結編成数が5などになる。
+  // 運番・列車番号のどちらも無い候補は同一判定ができないので dedupe しない（本物の併結を消さないため）
+  const seenDup = new Set();
+  list = list.filter(c => {
+    if (!c.unban && !c.trainNumber) return true;
+    const k = [formatHM(c.time), c.unban || "", c.trainNumber || "", c.type || "", c.bound || ""].join("|");
+    if (seenDup.has(k)) return false;
+    seenDup.add(k);
+    return true;
+  });
   // 路線マスタの「貫通」がTRUEの路線（複々線で、同じ分に出る別々の列車が並ぶ等）は、同じ時刻でも併結とみなさず、そのまま別々の候補にする（1.61.0）
   if (noMerge) return list.slice();
   const groups = new Map(); // HH:MM → [候補]
