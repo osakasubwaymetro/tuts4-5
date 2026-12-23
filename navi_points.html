@@ -4,7 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.1.1 -->
+<!-- version: 1.2.0 -->
+<!-- 1.2.0: ポイント一覧は最初から全件表示せず、「3.ポイントの内容」で会社・路線を
+     選んだ後にその路線のポイントだけを表示する（マップのマーカーも同じ）。
+     音声ファイルはURL入力ではなくアップロード方式に（Worker POST /api/navi-audio
+     へ上げて Cloudflare KV に保存し、そのURLを audioUrl に入れる。合言葉必須・8MBまで・
+     mp3/m4a/wav/ogg/aac）。既存ポイントの音声（Driveリンク等）は編集時にそのまま保持され、
+     新しいファイルを上げると置き換わる。あわせて会社・路線をプルダウン化し、会社を
+     選ぶとマスタ（manifest）に応じてその会社の路線だけに絞り込む。 -->
 <!-- 1.1.1: Google ドライブ共有リンク（/file/d/…/view）を直リンクに変換して保存する
      （view リンクのままだと閲覧ページの HTML が返って音声として読めず無音になるため。
      再生側 trainnavi.js 1.14.5 でも変換するので、既存登録はそのままでも鳴る）。 -->
@@ -53,8 +60,8 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px
 <div class="card">
   <h2>3. ポイントの内容</h2>
   <div class="row">
-    <div><label>会社</label><input id="fCompany" list="companyList" autocomplete="off" placeholder="例: 大阪メトロ" style="width:100%"><datalist id="companyList"></datalist></div>
-    <div><label>路線</label><input id="fRoute" list="routeList" autocomplete="off" placeholder="例: 大阪メトロ谷町線" style="width:100%"><datalist id="routeList"></datalist></div>
+    <div><label>会社</label><select id="fCompany" style="width:100%"><option value="">（会社を選んでください）</option></select></div>
+    <div><label>路線（会社を選ぶとその会社の路線だけになります）</label><select id="fRoute" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
   </div>
   <div class="row">
     <div><label>手前駅（この駅を出たあと）</label><input id="fFrom" autocomplete="off" placeholder="例: 天王寺" style="width:100%"></div>
@@ -69,7 +76,13 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px
     <div style="flex:2 1 260px"><label>読み上げ文（合成音声で読む文。既存ファイルだけの時は空でも可）</label><input id="fText" autocomplete="off" placeholder="例: まもなく、○○です" style="width:100%"></div>
   </div>
   <div class="row">
-    <div style="flex:2 1 260px"><label>既存音声ファイルURL（任意。あれば合成より優先。サイトの navi-audio/ に置いたファイルなど）</label><input id="fAudio" autocomplete="off" placeholder="https://osakasubwaymetro.github.io/tuts4-5/navi-audio/xxx.wav" style="width:100%"></div>
+    <div style="flex:2 1 260px"><label>音声ファイル（任意。あれば合成より優先。mp3 / m4a / wav / ogg / aac、8MBまで。アップロードするとCloudflareに保存されます）</label>
+      <div class="row" style="align-items:center">
+        <div style="flex:1 1 200px"><input id="fAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+        <div style="flex:0 0 auto"><button class="sub" id="btnUpload" type="button">アップロード</button></div>
+      </div>
+      <div class="mut" id="audioMsg">音声ファイルは未設定です</div>
+    </div>
     <div style="flex:0 0 auto"><label><input type="checkbox" id="fEnabled" checked> 有効</label></div>
   </div>
   <div class="row" style="margin-top:8px">
@@ -81,6 +94,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px
 
 <div class="card">
   <h2>4. ポイント一覧 <span class="mut" id="listCount"></span></h2>
+  <div class="mut">「3.ポイントの内容」で会社・路線を選ぶと、その路線のポイントだけ表示されます（保存は全路線分がまとめて保存されます）。</div>
   <div class="scroll"><table id="tbl"></table></div>
   <div class="row" style="margin-top:10px">
     <div style="flex:0 0 auto"><button id="btnSave" type="button">保存する</button> <button class="sub" id="btnReload" type="button">保存せず読み直す</button></div>
@@ -106,6 +120,8 @@ if (localStorage.getItem("username") !== "運営") { $("app").hidden = true; $("
 let points = [];        // 編集中の一覧
 let pin = null;         // マップで打った地点 {lat, lon}
 let editingId = null;   // 編集中のポイントID（null なら新規追加）
+let formAudioUrl = "";  // フォームに設定中の音声URL（アップロード済み or 既存ポイントのもの）
+let companyRoutes = new Map(); // 会社 -> 路線一覧（manifest 由来）
 let map = null, pinMarker = null;
 const pointMarkers = new Map();
 
@@ -143,12 +159,19 @@ function setPin(lat, lon) {
   }
   $("pinMsg").textContent = `地点: ${lat.toFixed(6)}, ${lon.toFixed(6)}`;
 }
+/* 一覧・マーカーは「3.ポイントの内容」で選んだ会社・路線のものだけ表示（1.2.0） */
+function visiblePoints() {
+  const company = $("fCompany").value, route = $("fRoute").value;
+  if (!company || !route) return null; // 未選択
+  return points.filter(p => p.company === company && p.route === route);
+}
 function renderMarkers() {
   if (!map) return;
+  const vis = visiblePoints() || [];
   for (const [id, m] of pointMarkers) {
-    if (!points.some(p => p.id === id)) { m.remove(); pointMarkers.delete(id); }
+    if (!vis.some(p => p.id === id)) { m.remove(); pointMarkers.delete(id); }
   }
-  for (const p of points) {
+  for (const p of vis) {
     const label = `${p.route} ${p.fromStation}→${p.toStation}${p.enabled ? "" : "（無効）"}`;
     if (pointMarkers.has(p.id)) {
       pointMarkers.get(p.id).setLatLng([p.lat, p.lon]).bindTooltip(label);
@@ -163,9 +186,16 @@ function renderMarkers() {
 
 /* ---------- 一覧 ---------- */
 function renderList() {
-  $("listCount").textContent = `(${points.length}件)`;
+  const vis = visiblePoints();
+  if (vis === null) {
+    $("listCount").textContent = `(全${points.length}件)`;
+    $("tbl").innerHTML = `<tr><td class="mut">「3.ポイントの内容」で会社・路線を選ぶと、その路線のポイントだけ表示されます</td></tr>`;
+    renderMarkers();
+    return;
+  }
+  $("listCount").textContent = `(${$("fCompany").value} ${$("fRoute").value}: ${vis.length}件 / 全${points.length}件)`;
   $("tbl").innerHTML = "<tr><th>会社</th><th>路線</th><th>区間（方向）</th><th>次駅まで</th><th>条件（種別 / 行先）</th><th>読み上げ文 / 音声ファイル</th><th>状態</th><th></th></tr>" +
-    points.map(p => `<tr>
+    vis.map(p => `<tr>
       <td>${esc(p.company)}</td><td>${esc(p.route)}</td>
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
@@ -187,30 +217,75 @@ $("tbl").addEventListener("click", e => {
   }
 });
 
+/* ---------- 音声ファイル（アップロード方式 1.2.0） ---------- */
+function setFormAudio(url, label) {
+  formAudioUrl = url || "";
+  $("audioMsg").innerHTML = formAudioUrl
+    ? `<span class="ok">設定中:</span> ${esc(label || formAudioUrl)} <button class="sm sub" id="btnAudioClear" type="button">外す</button>`
+    : "音声ファイルは未設定です";
+  const b = $("btnAudioClear");
+  if (b) b.onclick = () => { $("fAudioFile").value = ""; setFormAudio(""); };
+}
+async function uploadAudioFile() {
+  const f = $("fAudioFile").files && $("fAudioFile").files[0];
+  if (!f) throw new Error("音声ファイルを選んでください");
+  if (!/\.(mp3|m4a|wav|ogg|aac)$/i.test(f.name)) throw new Error("mp3 / m4a / wav / ogg / aac のファイルを選んでください");
+  if (f.size > 8 * 1024 * 1024) throw new Error("音声ファイルは8MBまでです");
+  if (!$("key").value) throw new Error("合言葉を入れてください（アップロードに必要です）");
+  keySave($("key").value);
+  const r = await fetch(WORKER_URL + "/api/navi-audio", {
+    method: "POST",
+    headers: {
+      "Content-Type": f.type || "application/octet-stream",
+      "X-Tuts4-Key": $("key").value,
+      "X-File-Name": encodeURIComponent(f.name),
+    },
+    body: f,
+  });
+  const d = await r.json().catch(() => null);
+  if (!r.ok || !d || d.ok === false) {
+    throw new Error(((d && d.error && d.error.message) || ("HTTP " + r.status)));
+  }
+  setFormAudio(d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB${d.unchanged ? "・保存済み" : ""}）`);
+  return d.url;
+}
+$("btnUpload").onclick = async () => {
+  $("btnUpload").disabled = true;
+  $("audioMsg").textContent = "アップロード中…";
+  try { await uploadAudioFile(); }
+  catch (e) { $("audioMsg").innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`; }
+  finally { $("btnUpload").disabled = false; }
+};
+
 function editPoint(id) {
   const p = points.find(x => x.id === id);
   if (!p) return;
   editingId = id;
-  $("fCompany").value = p.company || "";
-  $("fRoute").value = p.route || "";
+  setCompanyRoute(p.company || "", p.route || "");
   $("fFrom").value = p.fromStation || "";
   $("fTo").value = p.toStation || "";
   $("fTypes").value = [].concat(p.types || []).join("、");
   $("fBounds").value = [].concat(p.bounds || []).join("、");
   $("fText").value = p.text || "";
-  $("fAudio").value = p.audioUrl || "";
+  $("fAudioFile").value = "";
+  setFormAudio(p.audioUrl || "");
   $("fEnabled").checked = p.enabled !== false;
   setPin(p.lat, p.lon);
+  renderList();
   if (map) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 14));
   $("btnAdd").textContent = "この内容で一覧を更新";
   $("formMsg").textContent = "編集中（マップをクリックし直すと地点も変わります）";
 }
 function clearForm() {
   editingId = null;
-  ["fCompany", "fRoute", "fFrom", "fTo", "fTypes", "fBounds", "fText", "fAudio"].forEach(id => $(id).value = "");
+  ["fFrom", "fTo", "fTypes", "fBounds", "fText"].forEach(id => $(id).value = "");
+  setCompanyRoute("", "");
+  $("fAudioFile").value = "";
+  setFormAudio("");
   $("fEnabled").checked = true;
   $("btnAdd").textContent = "この内容で一覧に追加";
   $("formMsg").textContent = "";
+  renderList();
 }
 $("btnClearForm").onclick = clearForm;
 
@@ -218,22 +293,21 @@ $("btnAdd").onclick = async () => {
   const company = $("fCompany").value.trim(), route = $("fRoute").value.trim();
   const fromStation = $("fFrom").value.trim(), toStation = $("fTo").value.trim();
   const text = $("fText").value.trim();
-  // Google ドライブ共有リンクは閲覧ページ（HTML）が返って音声として読めないため直リンクに変換（1.1.1）
-  const audioUrl = (() => {
-    const s = $("fAudio").value.trim();
-    const m = s.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*\bid=)([\w-]+)/)
-      || s.match(/drive\.usercontent\.google\.com\/download\?[^#]*\bid=([\w-]+)/);
-    return m ? `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t` : s;
-  })();
+  let audioUrl = formAudioUrl;
   const parseCond = v => [...new Set(v.split(/[,、/／]/).map(s => s.trim()).filter(Boolean))];
   const types = parseCond($("fTypes").value), bounds = parseCond($("fBounds").value);
   const msg = t => { $("formMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
   if (!pin) return msg("先にマップで地点を打ってください");
-  if (!route || !fromStation || !toStation) return msg("路線・手前駅・次駅を入れてください");
+  if (!route || !fromStation || !toStation) return msg("会社・路線・手前駅・次駅を選んで／入れてください");
   if (fromStation === toStation) return msg("手前駅と次駅が同じです");
-  if (!text && !audioUrl) return msg("読み上げ文か音声ファイルURLのどちらかを入れてください");
-  if (audioUrl && !/^https?:\/\/[^\s]+$/i.test(audioUrl)) return msg("音声ファイルURLは http:// か https:// で始めてください");
   $("btnAdd").disabled = true;
+  // ファイルを選んだまま未アップロードなら、先にアップロードしてから追加する
+  if ($("fAudioFile").files && $("fAudioFile").files[0]) {
+    $("formMsg").textContent = "音声ファイルをアップロード中…";
+    try { audioUrl = await uploadAudioFile(); }
+    catch (e) { $("btnAdd").disabled = false; return msg("アップロード失敗: " + e.message); }
+  }
+  if (!text && !audioUrl) { $("btnAdd").disabled = false; return msg("読み上げ文か音声ファイルのどちらかを入れてください"); }
   let remainM = null, note = "";
   try {
     const cands = await stationCoords(toStation);
@@ -299,16 +373,43 @@ $("btnSave").onclick = async () => {
   } finally { $("btnSave").disabled = false; }
 };
 
-/* 会社・路線の候補（manifest から） */
+/* 会社・路線プルダウン（manifest がマスタ。会社を選ぶと路線を絞り込む 1.2.0） */
+function fillSelect(sel, values, placeholder, keep) {
+  const all = [...values];
+  if (keep && !all.includes(keep)) all.unshift(keep); // 既存ポイントの値がマスタに無くても保持
+  sel.innerHTML = `<option value="">${esc(placeholder)}</option>` +
+    all.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  sel.value = keep || "";
+}
+function routesFor(company) {
+  if (company && companyRoutes.has(company)) return companyRoutes.get(company);
+  return [...new Set([...companyRoutes.values()].flat())].sort();
+}
+function setCompanyRoute(company, route) {
+  fillSelect($("fCompany"), [...companyRoutes.keys()].sort(), "（会社を選んでください）", company);
+  fillSelect($("fRoute"), routesFor(company), "（路線を選んでください）", route);
+}
+$("fCompany").addEventListener("change", () => {
+  const company = $("fCompany").value;
+  const cur = $("fRoute").value;
+  fillSelect($("fRoute"), routesFor(company), "（路線を選んでください）",
+    routesFor(company).includes(cur) ? cur : "");
+  renderList();
+});
+$("fRoute").addEventListener("change", renderList);
 async function loadCandidates() {
   try {
     const r = await fetch(WORKER_URL + "/manifest.json", { cache: "no-store" });
     const d = await r.json();
-    const companies = [...new Set((d.files || []).map(f => f.company).filter(Boolean))].sort();
-    const routes = [...new Set((d.files || []).map(f => f.route).filter(Boolean))].sort();
-    $("companyList").innerHTML = companies.map(c => `<option value="${esc(c)}">`).join("");
-    $("routeList").innerHTML = routes.map(c => `<option value="${esc(c)}">`).join("");
-  } catch (e) { /* 候補が無くても手入力で使える */ }
+    companyRoutes = new Map();
+    for (const f of d.files || []) {
+      if (!f.company || !f.route) continue;
+      if (!companyRoutes.has(f.company)) companyRoutes.set(f.company, new Set());
+      companyRoutes.get(f.company).add(f.route);
+    }
+    for (const [c, set] of companyRoutes) companyRoutes.set(c, [...set].sort());
+    setCompanyRoute($("fCompany").value, $("fRoute").value);
+  } catch (e) { /* マスタが取れなければプルダウンは空のまま（既存ポイントの編集時は値だけ保持） */ }
 }
 
 $("key").value = keyLoad();
