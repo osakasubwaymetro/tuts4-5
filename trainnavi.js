@@ -1,4 +1,11 @@
-// trainnavi.js v1.14.7
+// trainnavi.js v1.14.8
+// 1.14.8: 地点放送とフェーズ放送の重なりを許可（ユーザー要望。車内放送を鳴らす用途）。
+//        地点放送は別系統（pointSrc / pointSpeaking）で再生し、フェーズ放送の再生中でも
+//        保留せず到達即再生する。フェーズ放送同士の排他（playParts / sayDefault が前の
+//        フェーズを止める・nv.speaking / sayTok）は従来どおり維持し、地点放送はそれに
+//        触れない。逆にフェーズ放送の開始・停車時の停止でも地点放送は止めない
+//        （音声OFF・Train Naviを閉じた時だけ地点放送も止める）。
+//        地点放送同士は従来どおり1件ずつ（保留キュー）。大きく過ぎた分（1500m超）の破棄は残す。
 // 1.14.7: Train Navi 起動中に登録した地点音声を即座に反映する（ユーザー要望）。
 //        ポイントを15秒ごとに再読込し、タブへ戻った時とデバッグパネルの「地点音声を再読込」
 //        ボタンでも即座に読み直す。再読込では armed／保留／発火済み（spoken）を保持するので
@@ -134,7 +141,7 @@
   const TTS_KEY = "tuts4_navi_ttsurl";
   const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
   const POINTS_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-points.json"; // 地点トリガー音声（運営登録）
-  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "" };
+  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "", pointSpeaking: false, pointSrc: null, pointTok: 0 };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -235,7 +242,7 @@
         <button type="button" class="b-close" id="tnCloseBtn">閉じる</button>
       </div>`;
     document.body.appendChild(d);
-    document.getElementById("tnVoiceBtn").onclick = () => { nv.voiceOn = !nv.voiceOn; lsSet(VOICE_KEY, nv.voiceOn ? "1" : "0"); renderBtns(); if (!nv.voiceOn) cancelSpeech(); else unlockAudio(); };
+    document.getElementById("tnVoiceBtn").onclick = () => { nv.voiceOn = !nv.voiceOn; lsSet(VOICE_KEY, nv.voiceOn ? "1" : "0"); renderBtns(); if (!nv.voiceOn) { cancelSpeech(); stopPointSpeech(); } else unlockAudio(); };
     document.getElementById("tnCloseBtn").onclick = closeNavi;
     // 音声API設定
     const cfg = document.createElement("div");
@@ -359,7 +366,8 @@
     try { if (window.speechSynthesis) { speechSynthesis.getVoices(); const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}
   }
   function stopAudioSrc() { (nv.curSrcs || (nv.curSrc ? [nv.curSrc] : [])).forEach(x => { try { x.onended = null; x.stop(); } catch (e) {} }); nv.curSrcs = null; nv.curSrc = null; }
-  function cancelSpeech() { stopAudioSrc(); try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {} }
+  function cancelSpeech() { stopAudioSrc(); try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {} } // フェーズ放送だけ止める（地点放送は別系統で止めない。1.14.8）
+  function stopPointSpeech() { nv.pointTok = (nv.pointTok || 0) + 1; if (nv.pointSrc) { try { nv.pointSrc.onended = null; nv.pointSrc.stop(); } catch (e) {} nv.pointSrc = null; } nv.pointSpeaking = false; }
   // 小窓中は、合成音声を小窓の動画の音声トラックに流す（バックグラウンドでも止められない）（1.10.0）
   function pipAudioTarget() {
     const vd = nv.pipVideo;
@@ -1076,25 +1084,54 @@
     job.catch(() => nv.pointAudio.delete(url)); // 失敗したら次回また試す
     return job;
   }
+  // 地点放送専用の再生系統（1.14.8）。フェーズ放送（nv.curSrcs / nv.speaking / sayTok）には
+  // 一切触れないので、フェーズ放送と重なって鳴る。フェーズ側の cancelSpeech でも止まらない。
+  function playPointBuffer(buf, label) {
+    try {
+      const ctx = nv.audio, tr = trimInfo(buf), src = ctx.createBufferSource();
+      src.buffer = buf; src.connect(pipAudioTarget());
+      nv.pointSrc = src; nv.pointSpeaking = true; nv.spokenAnything = true;
+      src.onended = () => { if (nv.pointSrc === src) { nv.pointSrc = null; nv.pointSpeaking = false; } };
+      src.start(ctx.currentTime + 0.03, tr.off, tr.dur);
+      nv.pointLog = "再生開始" + (label ? " " + label : "");
+      return true;
+    } catch (e) { nv.pointSrc = null; nv.pointSpeaking = false; return false; }
+  }
+  // 地点放送の読み上げ文（音声ファイルが無い時）。合成パーツが用意できていれば別系統で重ねて鳴らし、
+  // 無ければ端末の音声（フェーズが端末音声の時はキュー待ち・取消の対象になることがある）。
+  function sayPointText(text) {
+    const buf = tts.mem.get(text);
+    if (buf && nv.audio && nv.audio.state === "running" && playPointBuffer(buf, text)) return;
+    if (!window.speechSynthesis) { nv.pointSpeaking = false; return; }
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "ja-JP"; u.pitch = 1.2; u.rate = 1.0; u.volume = 1;
+      const v = pickVoice(); if (v) u.voice = v;
+      nv.pointSpeaking = true; nv.spokenAnything = true;
+      u.onend = u.onerror = () => { nv.pointSpeaking = false; };
+      speechSynthesis.speak(u); // cancel しない（フェーズ放送を止めない）
+      nv.pointLog = "再生開始（端末音声）";
+    } catch (e) { nv.pointSpeaking = false; }
+  }
   async function sayPoint(p) {
     if (!nv.voiceOn) return;
+    const my = nv.pointTok = (nv.pointTok || 0) + 1;
+    nv.pointSpeaking = true; // 読み込み中に次の地点放送が重ならないように（地点同士は従来どおり1件ずつ）
     if (p.audioUrl && nv.audio) {
-      const my = nv.sayTok = (nv.sayTok || 0) + 1;
-      nv.speaking = true; // 読み込み中に次のアナウンスが重ならないように
       try {
         const ab = await preloadPointAudio(p.audioUrl);
-        if (nv.sayTok !== my) return;
+        if (nv.pointTok !== my) return;
         const buf = await ttsDecode(ab);
-        if (nv.sayTok !== my) return;
+        if (nv.pointTok !== my) return;
         if (nv.audio.state !== "running") { try { await Promise.race([nv.audio.resume(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} }
-        if (nv.sayTok !== my) return;
-        if (nv.audio.state === "running" && playParts([buf], [p.text || "地点音声"])) { nv.pointLog = "再生開始"; return; }
+        if (nv.pointTok !== my) return;
+        if (nv.audio.state === "running" && playPointBuffer(buf, p.text || "地点音声")) return;
         nv.pointLog = "再生不可 audio=" + (nv.audio && nv.audio.state);
       } catch (e) { nv.pointLog = "取得/デコード失敗: " + (e && e.message); /* 読み上げ文へフォールバック */ }
-      if (nv.sayTok !== my) return;
-      nv.speaking = false;
+      if (nv.pointTok !== my) return;
     }
-    if (p.text) say([p.text]);
+    if (p.text) { sayPointText(p.text); return; }
+    nv.pointSpeaking = false;
   }
   // 現在区間の残り距離 D（先頭基準）。GPS・シミュレーションは loc.D、時刻判定は駅間距離×残り時間比で推定
   function pointRemainD(loc) {
@@ -1135,13 +1172,10 @@
         nv.pointFresh.delete(key);
       }
     }
-    // 保留分の再生（既存フェーズが最優先。地点音声は割り込みで既存を止めない）
-    const blocking = phase === "brake" || phase === "pfend" || phase === "mid"
-      || (phase === "depart" && !nv.spoken.has("depart:" + k)); // 出発アナウンスがまだなら、その後に回す
-    // 保留分は、鳴らせる状態になったら破棄判定より先に鳴らす（1.14.6）。
-    // 発車直後の地点は発車アナウンスと重なり、デバッグ倍速では実時間数秒で300m進むため、
-    // アナウンス終了直後に「300m過ぎ」で捨ててしまう競合があった。絶対上限は地点から1500m。
-    if (!blocking && !nv.speaking && nv.pointPending.length && D >= nv.pointPending[0].thr - 1500) {
+    // 保留分の再生（1.14.8: フェーズ放送と重なってもよいので、フェーズ・再生中で保留しない。
+    // 到達したら即再生する。地点放送同士だけは従来どおり1件ずつ＝前の地点放送が終わるまで待つ）。
+    // 大きく過ぎた分（地点から1500m超）は破棄する。
+    if (!nv.pointSpeaking && nv.pointPending.length && D >= nv.pointPending[0].thr - 1500) {
       const x = nv.pointPending.shift();
       nv.spoken.add(x.key);
       sayPoint(x.p);
@@ -1211,7 +1245,7 @@
     } else if (phase === "stopped" || phase === "end") {
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
     }
-    checkPoints(loc, phase); // 地点トリガー音声（既存フェーズの後。競合時は既存が優先）
+    checkPoints(loc, phase); // 地点トリガー音声（別系統。フェーズ放送と重なっても鳴る。1.14.8）
     nv.lastPhase = phase;
     nv.view = {
       typeTxt: typeEl.textContent, mode: warn ? (nv.flash ? "brakeB" : "brakeA") : pf ? "pf" : "norm",
@@ -1382,7 +1416,7 @@
     nv.cars = entry.cars ? String(entry.cars) : (lsGet(CAR_KEY, "") || (window.__cars||""));
     document.getElementById("tnNo").textContent = entry.trainNumber || (entry.unban ? `運番${entry.unban}` : "");
     renderBtns(); renderCars();
-    nv.points = []; nv.pointArmed = new Set(); nv.pointPending = []; nv.pointSeen = new Set(); nv.pointFresh = new Set(); nv.pointsLoaded = false; nv.pointSig = ""; nv.pointLog = "";
+    nv.points = []; nv.pointArmed = new Set(); nv.pointPending = []; nv.pointSeen = new Set(); nv.pointFresh = new Set(); nv.pointsLoaded = false; nv.pointSig = ""; nv.pointLog = ""; stopPointSpeech();
     startGps(); loadCoords(nv.token); loadPoints(nv.token);
     clearInterval(nv.pointTimer);
     nv.pointTimer = setInterval(() => { if (nv.stops) loadPoints(nv.token); }, 15000); // 起動中の新規登録を即反映（1.14.7）
@@ -1398,7 +1432,7 @@
   function closeNavi() {
     clearInterval(nv.timer); nv.timer = null;
     clearInterval(nv.pointTimer); nv.pointTimer = null;
-    cancelSpeech(); ttsStop();
+    cancelSpeech(); stopPointSpeech(); ttsStop();
     nv.setup = false; nv.preloadAbort = true;
     const stEl = document.getElementById("tnStart"); if (stEl) stEl.classList.remove("show");
     const ov = document.getElementById("tnOverlay"); if (ov) ov.classList.remove("show", "brake", "platform");
