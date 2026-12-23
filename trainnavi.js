@@ -1,4 +1,14 @@
-// trainnavi.js v1.14.9
+// trainnavi.js v1.15.0
+// 1.15.0: 車掌モードを追加（ユーザー要望。参考動画【車内放送】JRおおさか東線 普通 久宝寺行）。
+//        ボタン列の「車掌」を押すと、動画と同じ画面（左上：灰地に路線・種別｜行先、
+//        左下：白地に「ただいま／つぎは／まもなく」＋駅ナンバー＋駅名・ローマ字、
+//        右：ベージュ地に縦の路線図、対象駅を赤破線で囲み赤矢印）に切り替わる。
+//        タブレット放送として、右の駅をタップで対象駅選択、「ただいま」等の文字タップで
+//        放送種別切替、大きな駅名タップで放送（合成音声パーツ／端末音声）。
+//        路線名タップで自動追従に戻る。車掌モード中はフェーズ放送を止め（手動放送と
+//        被らないため）、地点放送は従来どおり別系統で鳴る。
+//        駅ナンバー・ローマ字はマスタに無いため、おおさか東線分を動画から収録し、
+//        他路線は番号なし・ローマ字なしで同じレイアウトで出す。
 // 1.14.9: 最終フェーズの生成単位を変更（ユーザー要望）。「しょていていもくn」を1文で生成せず、
 //        「しょていていもく」で1パーツ、「n」（両数）で1パーツとして別々に生成して組み立てる。
 //        パーツ間は PART_GAP（0.5秒）、連呼の間は従来どおり0.3秒/2秒の交互。両数未設定時は「停車」連呼のまま。
@@ -144,7 +154,7 @@
   const TTS_KEY = "tuts4_navi_ttsurl";
   const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
   const POINTS_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-points.json"; // 地点トリガー音声（運営登録）
-  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "", pointSpeaking: false, pointSrc: null, pointTok: 0 };
+  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "", pointSpeaking: false, pointSrc: null, pointTok: 0, cond: { on: false, idx: 0, mode: "tadaima", manual: false, builtFor: null, shownIdx: -1 } };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -210,6 +220,42 @@
       #tnDbg .info { font-family:monospace; color:#9fe29f; white-space:pre-wrap; }
       @keyframes tnled { 50% { background:#5a2a2a; } }
       #tnOverlay .b-close { background:#c0392b; }
+      #tnOverlay .b-cond { background:#8a5a2b; } #tnOverlay .b-cond.on { background:#c0392b; }
+      /* 車掌モード（1.15.0）: 参考動画と同じ画面 */
+      #tnCond { display:none; flex:1; min-width:0; background:#fff; color:#000; }
+      #tnOverlay.cond .tn-main { display:none; }
+      #tnOverlay.cond #tnCond { display:flex; }
+      #tnCond .cd-left { width:50%; display:flex; flex-direction:column; min-width:0; }
+      #tnCond .cd-head { height:45%; background:#666; color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2%; padding:2% 3%; box-sizing:border-box; cursor:pointer; }
+      #tnCond .cd-route { font-weight:bold; font-size:min(6.2vw,9vh); line-height:1.1; white-space:nowrap; text-shadow:2px 2px 0 rgba(0,0,0,.45); }
+      #tnCond .cd-type { font-weight:bold; font-size:min(4.6vw,7vh); line-height:1.15; white-space:nowrap; text-shadow:2px 2px 0 rgba(0,0,0,.45); font-family:"Hiragino Mincho ProN","Yu Mincho",serif; }
+      #tnCond .cd-type-en { font-size:min(2.2vw,3.4vh); line-height:1.1; text-shadow:1px 1px 0 rgba(0,0,0,.45); }
+      #tnCond .cd-body { flex:1; background:#fff; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:2% 3%; box-sizing:border-box; }
+      #tnCond .cd-mode { position:absolute; left:4%; top:9%; font-weight:bold; font-size:min(4.8vw,7.5vh); line-height:1; cursor:pointer;
+        color:#fff; -webkit-text-stroke:2px #000; text-shadow:2px 2px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000; }
+      #tnCond .cd-num { position:absolute; right:12%; top:4%; width:min(11vw,17vh); height:min(11vw,17vh); background:#4a7ca5; color:#fff;
+        display:flex; flex-direction:column; align-items:center; justify-content:center; font-weight:bold; line-height:1.02; }
+      #tnCond .cd-num .l { font-size:min(4.6vw,7vh); } #tnCond .cd-num .n { font-size:min(5.4vw,8.4vh); }
+      #tnCond .cd-num.none { background:transparent; }
+      #tnCond .cd-station { margin-top:16%; font-weight:bold; font-size:min(8vw,12.5vh); line-height:1.1; white-space:nowrap; cursor:pointer;
+        font-family:"Hiragino Mincho ProN","Yu Mincho",serif; }
+      #tnCond .cd-romaji { font-size:min(2.6vw,4vh); line-height:1.2; min-height:1.2em; }
+      #tnCond .cd-map { width:50%; background:#d9d0bf; position:relative; overflow-y:auto; overflow-x:hidden; scrollbar-width:none; }
+      #tnCond .cd-map::-webkit-scrollbar { display:none; }
+      #tnCond .cd-line { position:absolute; left:17%; top:0; bottom:0; width:9px; margin-left:-4px; background:#2e5f8a; }
+      #tnCond #cdRows { height:100%; display:flex; flex-direction:column; }
+      #tnCond .cd-row { position:relative; flex:0 0 14.5%; min-height:52px; display:flex; align-items:center; cursor:pointer; box-sizing:border-box; }
+      #tnCond .cd-row .dot { position:absolute; left:17%; width:20px; height:20px; margin-left:-10px; border-radius:50%; background:#000; z-index:1; }
+      #tnCond .cd-row .nm { margin-left:23%; font-weight:bold; font-size:min(4.4vw,6.8vh); line-height:1; white-space:nowrap; color:#000;
+        font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+        text-shadow:2px 0 0 #fff,-2px 0 0 #fff,0 2px 0 #fff,0 -2px 0 #fff,2px 2px 0 #fff,-2px -2px 0 #fff,2px -2px 0 #fff,-2px 2px 0 #fff; }
+      #tnCond .cd-row.target { border:3px dashed #e60012; border-radius:8px; margin:0 1.5% 0 6%; }
+      #tnCond .cd-row.target .dot { left:12.2%; }
+      #tnCond .cd-row .arrow { position:absolute; left:17%; margin-left:-13px; width:0; height:0; z-index:2; display:none;
+        border-left:13px solid transparent; border-right:13px solid transparent; border-bottom:20px solid #e60012; }
+      #tnCond .cd-row.target .arrow { display:block; left:12.2%; }
+      #tnCond .cd-row.target.arrive .arrow { top:50%; transform:translateY(-50%); }
+      #tnCond .cd-row.target.next .arrow { top:calc(50% + 14px); }
       #tnOverlay .b-pip { background:#1e8a8a; }
       #tnOverlay .tn-stop-card { color:#000; }
       #tnOverlay.brake .tn-type { background:#e60012; color:#fff; }
@@ -235,8 +281,25 @@
           <div class="cars" id="tnCars" title="タップで両数を設定"></div>
         </div>
       </div>
+      <div id="tnCond">
+        <div class="cd-left">
+          <div class="cd-head" id="cdHead" title="タップで自動追従に戻る">
+            <div class="cd-route" id="cdRoute"></div>
+            <div class="cd-type" id="cdType"></div>
+            <div class="cd-type-en" id="cdTypeEn"></div>
+          </div>
+          <div class="cd-body">
+            <div class="cd-mode" id="cdMode" title="タップで ただいま／つぎは／まもなく 切替"></div>
+            <div class="cd-num" id="cdNum"><span class="l" id="cdNumL"></span><span class="n" id="cdNumN"></span></div>
+            <div class="cd-station" id="cdStation" title="タップで放送"></div>
+            <div class="cd-romaji" id="cdRomaji"></div>
+          </div>
+        </div>
+        <div class="cd-map" id="cdMap"><div class="cd-line" id="cdLine"></div><div id="cdRows"></div></div>
+      </div>
       <div class="tn-side">
         <button type="button" class="b-voice" id="tnVoiceBtn">🔊 音声</button>
+        <button type="button" class="b-cond" id="tnCondBtn">🎤 車掌</button>
         <button type="button" class="b-cfg" id="tnCfgBtn">⚙ 設定</button>
         <div class="tn-gpsmsg" id="tnGpsMsg"></div>
         <button type="button" class="b-dbg" id="tnDbgBtn">🛠 デバッグ</button>
@@ -247,6 +310,14 @@
     document.body.appendChild(d);
     document.getElementById("tnVoiceBtn").onclick = () => { nv.voiceOn = !nv.voiceOn; lsSet(VOICE_KEY, nv.voiceOn ? "1" : "0"); renderBtns(); if (!nv.voiceOn) { cancelSpeech(); stopPointSpeech(); } else unlockAudio(); };
     document.getElementById("tnCloseBtn").onclick = closeNavi;
+    document.getElementById("tnCondBtn").onclick = () => setConductor(!nv.cond.on);
+    document.getElementById("cdMode").onclick = () => {
+      const order = ["tadaima", "tsugi", "mamonaku"];
+      nv.cond.mode = order[(order.indexOf(nv.cond.mode) + 1) % order.length];
+      nv.cond.manual = true; renderCond(nv.lastLoc, nv.lastPhase);
+    };
+    document.getElementById("cdStation").onclick = () => condBroadcast();
+    document.getElementById("cdHead").onclick = () => { nv.cond.manual = false; renderCond(nv.lastLoc, nv.lastPhase); };
     // 音声API設定
     const cfg = document.createElement("div");
     cfg.id = "tnTtsCfg";
@@ -340,6 +411,112 @@
       lsSet(CAR_KEY, nv.cars);
       renderCars();
     };
+  }
+  // ---------- 車掌モード（1.15.0） ----------
+  // 参考動画（JRおおさか東線 普通 久宝寺行）の画面を再現する。
+  // 駅ナンバー・ローマ字はマスタに無いため、おおさか東線分だけ動画から収録。
+  const COND_LINES = [
+    { key: "おおさか東線", letter: "F", color: "#2e5f8a", name: "おおさか東線", stations: {
+      "大阪": [1, "Ōsaka"], "新大阪": [2, "Shin-Ōsaka"], "南吹田": [3, "Minami-Suita"], "JR淡路": [4, "JR-Awaji"],
+      "城北公園通": [5, "Shirokitakōendōri"], "JR野江": [6, "JR-Noe"], "鴫野": [7, "Shigino"], "放出": [8, "Hanaten"],
+      "高井田中央": [9, "Takaida-Chūō"], "JR河内永和": [10, "JR-Kawachi-Eiwa"], "JR俊徳道": [11, "JR-Shuntokumichi"],
+      "JR長瀬": [12, "JR-Nagase"], "衣摺加美北": [13, "Kizuri-Kamikita"], "新加美": [14, "Shin-Kami"], "久宝寺": [15, "Kyūhōji"] } },
+  ];
+  const COND_TYPE_EN = { "普通": "Local", "各駅停車": "Local", "快速": "Rapid", "区間快速": "Regional Rapid", "新快速": "Special Rapid",
+    "急行": "Express", "準急": "Semi-Express", "特急": "Limited Express", "快速急行": "Rapid Express", "区間急行": "Section Express" };
+  const COND_MODES = { tadaima: "ただいま", tsugi: "つぎは", mamonaku: "まもなく" };
+  function condLine() {
+    const route = String((nv.meta && nv.meta.route) || "");
+    return COND_LINES.find(l => route.includes(l.key)) || null;
+  }
+  function condRouteName() {
+    const line = condLine();
+    if (line) return line.letter + " " + line.name;
+    let r = String((nv.meta && nv.meta.route) || "").trim();
+    const comp = String((nv.meta && nv.meta.company) || "").trim();
+    if (comp && r.startsWith(comp)) r = r.slice(comp.length);
+    r = r.replace(/^JR/, "").replace(/\[.*\]$/, "");
+    return r || "列車";
+  }
+  function setConductor(on) {
+    nv.cond.on = !!on;
+    nv.cond.manual = false;
+    nv.cond.shownIdx = -1;
+    const ov = document.getElementById("tnOverlay");
+    if (ov) ov.classList.toggle("cond", nv.cond.on);
+    const b = document.getElementById("tnCondBtn");
+    if (b) { b.classList.toggle("on", nv.cond.on); b.textContent = nv.cond.on ? "🎤 車掌ON" : "🎤 車掌"; }
+    if (nv.cond.on) { buildCondRows(); renderCond(nv.lastLoc, nv.lastPhase); }
+  }
+  function buildCondRows() {
+    const rows = document.getElementById("cdRows");
+    if (!rows || !nv.ev) return;
+    const line = condLine();
+    document.getElementById("cdLine").style.background = line ? line.color : "#2e5f8a";
+    rows.innerHTML = "";
+    // 路線図は進行方向が上（動画と同じく、始発側が下・終着側が上）
+    for (let k = nv.ev.length - 1; k >= 0; k--) {
+      const row = document.createElement("div");
+      row.className = "cd-row"; row.dataset.k = k;
+      row.innerHTML = `<span class="arrow"></span><span class="dot"></span><span class="nm">${esc(nv.ev[k].name)}</span>`;
+      row.onclick = () => {
+        nv.cond.idx = k; nv.cond.manual = true;
+        nv.cond.mode = (nv.lastLoc && nv.lastLoc.kind !== "run" && nv.lastLoc.k === k) ? "tadaima" : "tsugi";
+        renderCond(nv.lastLoc, nv.lastPhase);
+      };
+      rows.appendChild(row);
+    }
+    nv.cond.builtFor = nv.ev;
+    requestAnimationFrame(() => { const l = document.getElementById("cdLine"); if (l) l.style.height = rows.scrollHeight + "px"; });
+  }
+  function renderCond(loc, phase) {
+    if (!nv.cond.on || !nv.ev || !nv.ev.length) return;
+    if (nv.cond.builtFor !== nv.ev) buildCondRows();
+    if (!nv.cond.manual && loc) {
+      if (loc.kind === "run") {
+        nv.cond.idx = Math.min(loc.k + 1, nv.ev.length - 1);
+        nv.cond.mode = (phase === "brake" || phase === "pfend" || phase === "mid") ? "mamonaku" : "tsugi";
+      } else {
+        nv.cond.idx = Math.min(loc.k, nv.ev.length - 1);
+        nv.cond.mode = "tadaima";
+      }
+    }
+    const idx = Math.max(0, Math.min(nv.cond.idx, nv.ev.length - 1));
+    nv.cond.idx = idx;
+    const name = nv.ev[idx].name;
+    const line = condLine();
+    const st = line && line.stations[name];
+    document.getElementById("cdRoute").textContent = condRouteName();
+    const type = (nv.meta && nv.meta.type) || "普通";
+    const bound = (nv.meta && nv.meta.bound) || nv.ev[nv.ev.length - 1].name;
+    document.getElementById("cdType").textContent = bound ? `${type} | ${bound}` : type;
+    const boundSt = line && line.stations[bound];
+    document.getElementById("cdTypeEn").textContent =
+      [COND_TYPE_EN[type] || "", boundSt ? boundSt[1] : ""].filter(Boolean).join(" | ");
+    document.getElementById("cdMode").textContent = COND_MODES[nv.cond.mode] || "";
+    const numEl = document.getElementById("cdNum");
+    numEl.classList.toggle("none", !st);
+    numEl.style.background = st ? (line.color === "#2e5f8a" ? "#4a7ca5" : line.color) : "transparent";
+    document.getElementById("cdNumL").textContent = st ? line.letter : "";
+    document.getElementById("cdNumN").textContent = st ? String(st[0]).padStart(2, "0") : "";
+    document.getElementById("cdStation").textContent = name;
+    document.getElementById("cdRomaji").textContent = st ? st[1] : "";
+    document.querySelectorAll("#cdRows .cd-row").forEach(row => {
+      const target = Number(row.dataset.k) === idx;
+      row.classList.toggle("target", target);
+      row.classList.toggle("arrive", target && nv.cond.mode === "tadaima");
+      row.classList.toggle("next", target && nv.cond.mode !== "tadaima");
+      if (target && nv.cond.shownIdx !== idx) {
+        nv.cond.shownIdx = idx;
+        const map = document.getElementById("cdMap");
+        map.scrollTop = Math.max(0, row.offsetTop - map.clientHeight * 0.72);
+      }
+    });
+  }
+  function condBroadcast() {
+    if (!nv.ev || !nv.ev[nv.cond.idx]) return;
+    unlockAudio();
+    say([COND_MODES[nv.cond.mode], nv.ev[nv.cond.idx].name]);
   }
   function renderBtns() {
     const v = document.getElementById("tnVoiceBtn"); v.classList.toggle("off", !nv.voiceOn);
@@ -1237,13 +1414,15 @@
     setGpsMsg(nv.sim.on ? "🛠 シミュレーション中" : nv.src === "gps" && gpsFresh() ? "📍 GPSで判定中" : (nv.watchId != null ? "GPS待ち（時刻で判定中）" : "時刻で判定中"));
 
     // 音声
+    nv.lastLoc = loc;
     const k = loc ? loc.k : -1;
     nv.curK = loc ? loc.k : 0;
     if (loc && loc.k < (nv.startK || 0)) nv.startK = loc.k; // 手前に戻った（GPSの補正など）時は、その分も作る
     ttsTouch();
     const once = key => { if (nv.spoken.has(key)) return false; nv.spoken.add(key); return true; };
     const cars = nv.cars;
-    if (phase === "depart" && nextName) { if (once("depart:" + k)) say(partsFor("depart", nextName, cars)); }
+    if (nv.cond.on) { /* 車掌モード中は手動放送だけ。フェーズ放送は止める（1.15.0） */ }
+    else if (phase === "depart" && nextName) { if (once("depart:" + k)) say(partsFor("depart", nextName, cars)); }
     else if (phase === "brake") { if (once("brake:" + k)) say(partsFor("brake", nextName, cars)); }
     else if (phase === "pfend") { if (once("pfend:" + k)) say(partsFor("pfend", nextName, cars)); }
     else if (phase === "mid") {
@@ -1253,6 +1432,7 @@
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
     }
     checkPoints(loc, phase); // 地点トリガー音声（別系統。フェーズ放送と重なっても鳴る。1.14.8）
+    renderCond(loc, phase); // 車掌モード表示（1.15.0）
     nv.lastPhase = phase;
     nv.view = {
       typeTxt: typeEl.textContent, mode: warn ? (nv.flash ? "brakeB" : "brakeA") : pf ? "pf" : "norm",
@@ -1418,11 +1598,11 @@
     nv.ev = buildEvents(entry.stops);
     nv.meta = { type: entry.type || "", bound: entry.bound || "", types: entry.types || [], bounds: entry.bounds || [], company: entry.company || "", route: entry.route || "" };
     nv.spoken = new Set(); nv.lastPhase = ""; nv.seg = null; nv.lastMid = 0; nv.midK = -1; nv.speaking = false; nv.coordsResolvedWithPos = false; nv.gpsWasFresh = false; nv.token++;
-    nv.setup = true; nv.ttsOff = false; nv.preloadAbort = false;
+    nv.setup = true; nv.ttsOff = false; nv.preloadAbort = false; nv.cond = { on: false, idx: 0, mode: "tadaima", manual: false, builtFor: null, shownIdx: -1 }; nv.lastLoc = null;
     nv.voiceOn = lsGet(VOICE_KEY, "1") !== "0";
     nv.cars = entry.cars ? String(entry.cars) : (lsGet(CAR_KEY, "") || (window.__cars||""));
     document.getElementById("tnNo").textContent = entry.trainNumber || (entry.unban ? `運番${entry.unban}` : "");
-    renderBtns(); renderCars();
+    renderBtns(); renderCars(); setConductor(false);
     nv.points = []; nv.pointArmed = new Set(); nv.pointPending = []; nv.pointSeen = new Set(); nv.pointFresh = new Set(); nv.pointsLoaded = false; nv.pointSig = ""; nv.pointLog = ""; stopPointSpeech();
     startGps(); loadCoords(nv.token); loadPoints(nv.token);
     clearInterval(nv.pointTimer);
@@ -1442,7 +1622,8 @@
     cancelSpeech(); stopPointSpeech(); ttsStop();
     nv.setup = false; nv.preloadAbort = true;
     const stEl = document.getElementById("tnStart"); if (stEl) stEl.classList.remove("show");
-    const ov = document.getElementById("tnOverlay"); if (ov) ov.classList.remove("show", "brake", "platform");
+    nv.cond.on = false;
+    const ov = document.getElementById("tnOverlay"); if (ov) ov.classList.remove("show", "brake", "platform", "cond");
     stopGps(); clearInterval(nv.flashTimer); nv.token++; simSetOn(false); closePip();
     try { nv.wake && nv.wake.release(); nv.wake = null; } catch (e) {}
     nv.stops = null;
