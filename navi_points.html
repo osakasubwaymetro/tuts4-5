@@ -4,7 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.2.1 -->
+<!-- version: 1.3.0 -->
+<!-- 1.3.0: 地図にピンを打ったら、その周辺を通る路線の会社だけを会社プルダウンに
+     表示する（HeartRails の周辺駅を station / route マスタに当てて判定。判定できない
+     時や「全会社を表示」チェック時は従来どおり全会社）。路線は会社で絞り込み
+     （ピンがある時は周辺路線を優先）、手前駅・次駅は station マスタ、種別は
+     sujitype マスタ、行先は bound マスタからのプルダウン／複数選択にした
+     （種別・行先は未選択＝条件なし。マスタに無い既存値は「マスタ外」として保持）。
+     ポイント一覧の各行に再生ボタンを追加し、音声ファイル（Driveリンク含む）や
+     読み上げ文（端末音声）をその場で再生できるようにした。 -->
 <!-- 1.2.1: 追加・更新の直後に編集対象IDが残り続け、次の登録が新規追加ではなく
      同じポイントの更新になってしまう問題を修正。追加・更新したら自動で入力を
      クリアして新規モードに戻す（会社・路線は連続登録のため保持し、一覧も表示したまま）。
@@ -46,6 +54,10 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px
 #modeMsg.modeEdit{background:rgba(230,126,34,.16);color:#b25b00;font-weight:600}
 @media (prefers-color-scheme:dark){#modeMsg.modeEdit{color:#ffb26b}}
 tr.editing td{background:rgba(230,126,34,.14)}
+.condbox{border:1px solid var(--bd);border-radius:6px;padding:6px;min-height:38px;max-height:132px;overflow-y:auto;background:var(--bg)}
+.condchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--bd);border-radius:999px;padding:2px 8px;margin:2px;cursor:pointer;font-size:13px;color:var(--tx)}
+.condchip:has(input:checked){background:var(--ac);color:#fff;border-color:var(--ac)}
+.condchip input{margin:0}
 </style>
 </head>
 <body>
@@ -69,18 +81,23 @@ tr.editing td{background:rgba(230,126,34,.14)}
 <div class="card">
   <h2>3. ポイントの内容</h2>
   <div class="row">
-    <div><label>会社</label><select id="fCompany" style="width:100%"><option value="">（会社を選んでください）</option></select></div>
+    <div><label>会社（ピンを打つと周辺路線の会社だけになります）</label><select id="fCompany" style="width:100%"><option value="">（会社を選んでください）</option></select></div>
     <div><label>路線（会社を選ぶとその会社の路線だけになります）</label><select id="fRoute" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
   </div>
-  <div class="row">
-    <div><label>手前駅（この駅を出たあと）</label><input id="fFrom" autocomplete="off" placeholder="例: 天王寺" style="width:100%"></div>
-    <div><label>次駅（この駅の手前で鳴る）</label><input id="fTo" autocomplete="off" placeholder="例: 阿倍野" style="width:100%"></div>
+  <div class="row" style="align-items:center">
+    <div class="mut" id="nearbyMsg" style="flex:2 1 260px">ピンを打つと、周辺路線の会社だけに絞り込みます</div>
+    <div style="flex:0 0 auto"><label style="margin:0"><input type="checkbox" id="fShowAll"> 全会社・全路線を表示</label></div>
   </div>
   <div class="row">
-    <div><label>種別条件（任意。空欄なら全種別で再生。複数は「、」区切り。例: 快速、準急）</label><input id="fTypes" autocomplete="off" placeholder="例: はるか、くろしお" style="width:100%"></div>
-    <div><label>行先条件（任意。空欄なら全行先で再生。複数は「、」区切り。例: 奈良、加茂）</label><input id="fBounds" autocomplete="off" placeholder="例: 関西空港" style="width:100%"></div>
+    <div><label>手前駅（この駅を出たあと）</label><select id="fFrom" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
+    <div style="flex:0 0 auto"><label>&nbsp;</label><button class="sub" id="btnSwapStations" type="button" title="手前駅と次駅を入れ替え">⇄</button></div>
+    <div><label>次駅（この駅の手前で鳴る）</label><select id="fTo" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
   </div>
-  <div class="mut">種別・行先はダイヤデータの表記で判定します（「特急はるか」と書いても「はるか」に当たります。種別は部分一致なので「快速」で区間快速・新快速も含みます）。</div>
+  <div class="row">
+    <div><label>種別条件（任意。未選択なら全種別で再生。複数選択可）</label><div class="condbox" id="fTypes"><span class="mut">路線を選ぶと候補が出ます</span></div></div>
+    <div><label>行先条件（任意。未選択なら全行先で再生。複数選択可）</label><div class="condbox" id="fBounds"><span class="mut">路線を選ぶと候補が出ます</span></div></div>
+  </div>
+  <div class="mut">種別・行先はマスタ（sujitype / bound）の候補から選びます。判定は従来どおりダイヤデータの表記で行い、種別は部分一致です（例：「快速」で区間快速・新快速も含みます）。</div>
   <div class="row">
     <div style="flex:2 1 260px"><label>読み上げ文（合成音声で読む文。既存ファイルだけの時は空でも可）</label><input id="fText" autocomplete="off" placeholder="例: まもなく、○○です" style="width:100%"></div>
   </div>
@@ -131,7 +148,15 @@ let points = [];        // 編集中の一覧
 let pin = null;         // マップで打った地点 {lat, lon}
 let editingId = null;   // 編集中のポイントID（null なら新規追加）
 let formAudioUrl = "";  // フォームに設定中の音声URL（アップロード済み or 既存ポイントのもの）
-let companyRoutes = new Map(); // 会社 -> 路線一覧（manifest 由来）
+let companyRoutes = new Map(); // 会社 -> 路線一覧（manifest + routeマスタ）
+let routeCompanies = new Map(); // 路線 -> 会社一覧（manifest + routeマスタ）
+let routeStations = new Map();  // 路線 -> 駅一覧（stationマスタ、駅順）
+let routeTypes = new Map();     // 路線 -> 種別一覧（sujitypeマスタ）
+let routeBounds = new Map();    // 路線 -> 行先一覧（boundマスタ）
+let selTypes = [], selBounds = []; // 種別・行先条件の選択中（空＝条件なし）
+let nearby = null;              // ピン周辺の {companies:[], routes:Set, failed}（null＝未判定）
+let nearbySeq = 0;              // 周辺判定の競合防止
+let playingId = null, playAudio = null; // 一覧の試聴中ポイント
 let map = null, pinMarker = null;
 const pointMarkers = new Map();
 
@@ -140,6 +165,141 @@ function distM(a, b) {
   const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/* ---------- 周辺路線の判定（1.3.0） ----------
+   HeartRails の周辺駅（駅名・路線名・前後駅）を station / route マスタに当てて、
+   ピン周辺を通る路線とその会社を求める。路線名の表記ゆれ（大阪長堀鶴見緑地線⇔
+   大阪メトロ長堀鶴見緑地線、JR片町線⇔JR東西・学研都市線など）は、前後駅が
+   station マスタの駅順に含まれるかでも判定する。 */
+const condList = v => (Array.isArray(v) ? v : String(v || "").split(/[,、/／]/))
+  .map(s => String(s || "").trim()).filter(Boolean);
+function normStationName(s) {
+  const small = { "ぁ": "あ", "ぃ": "い", "ぅ": "う", "ぇ": "え", "ぉ": "お", "ゃ": "や", "ゅ": "ゆ", "ょ": "よ", "っ": "つ", "ゎ": "わ", "ヶ": "ケ", "ヵ": "カ" };
+  return String(s || "").trim().replace(/駅$/, "").replace(/[ぁぃぅぇぉゃゅょっゎヶヵ]/g, c => small[c] || c);
+}
+function normLineName(s) {
+  return String(s || "").trim()
+    .replace(/\[[^\]]*\]\s*$/, "")            // 路線名[区間] の区間を落とす
+    .replace(/[\s・]/g, "")
+    .replace(/^大阪メトロ/, "大阪").replace(/^京都市営/, "京都")
+    .replace(/^神戸市営/, "神戸").replace(/^名古屋市営地下鉄/, "名古屋")
+    .replace(/^東京メトロ/, "東京").replace(/^都営地下鉄/, "都営");
+}
+function lineNameMatch(a, b) {
+  const x = normLineName(a), y = normLineName(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+}
+/* 周辺駅エントリ [{name,line,prev,next,lat,lon}] → {companies, routes, nearest}
+   companies は近い順、routes は周辺路線の Set、nearest は最寄り駅名 */
+function matchNearbyRoutes(entries, pinPos) {
+  const routeDist = new Map(); // 路線 -> ピンまでの最短距離(m)
+  let nearest = "", nearestD = Infinity;
+  const addRoute = (route, d) => {
+    if (!route) return;
+    if (!routeDist.has(route) || d < routeDist.get(route)) routeDist.set(route, d);
+  };
+  for (const e of entries || []) {
+    if (!e || !e.name) continue;
+    const d = (isFinite(e.lat) && isFinite(e.lon) && pinPos)
+      ? distM(pinPos, { lat: e.lat, lon: e.lon })
+      : (parseInt(String(e.distance || "0"), 10) || 0);
+    if (d < nearestD) { nearestD = d; nearest = e.name; }
+    // 駅名が station マスタにある路線を候補にする
+    const byStation = [];
+    for (const [route, stations] of routeStations) {
+      if (stations.some(s => normStationName(s) === normStationName(e.name))) byStation.push(route);
+    }
+    let hit = byStation.filter(route => {
+      if (lineNameMatch(route, e.line)) return true;
+      // 路線名が合わなくても、前後駅がその路線の駅順にあれば同じ路線とみなす
+      const norms = (routeStations.get(route) || []).map(normStationName);
+      return [e.prev, e.next].some(n => n && norms.includes(normStationName(n)));
+    });
+    if (!hit.length) {
+      // 駅名で当たらなければ路線名だけで当てる（マスタ未整備の駅など）
+      const allRoutes = new Set([...routeStations.keys(), ...routeCompanies.keys()]);
+      hit = [...allRoutes].filter(route => lineNameMatch(route, e.line));
+    }
+    if (!hit.length && byStation.length === 1) hit = byStation; // 駅名が一意ならそれ
+    hit.forEach(route => addRoute(route, d));
+  }
+  const compDist = new Map();
+  for (const [route, d] of routeDist) {
+    for (const c of routeCompanies.get(route) || []) {
+      if (!compDist.has(c) || d < compDist.get(c)) compDist.set(c, d);
+    }
+  }
+  return {
+    companies: [...compDist.entries()].sort((a, b) => a[1] - b[1]).map(([c]) => c),
+    routes: new Set(routeDist.keys()),
+    nearest,
+  };
+}
+async function fetchNearbyStations(lat, lon) {
+  const r = await fetch(`https://express.heartrails.com/api/json?method=getStations&x=${lon}&y=${lat}`);
+  const d = await r.json();
+  return ((d.response && d.response.station) || []).map(x => ({
+    name: x.name, line: x.line, prev: x.prev || "", next: x.next || "",
+    lat: Number(x.y), lon: Number(x.x), distance: x.distance,
+  }));
+}
+/* ピンを打ったら周辺の会社・路線を求めてプルダウンを絞る（1.3.0） */
+async function updateNearby() {
+  const seq = ++nearbySeq;
+  if (!pin) {
+    nearby = null;
+    $("nearbyMsg").textContent = "ピンを打つと、周辺路線の会社だけに絞り込みます";
+    refreshCompanyRoute();
+    return;
+  }
+  $("nearbyMsg").textContent = "周辺路線を確認中…";
+  try {
+    let entries = await fetchNearbyStations(pin.lat, pin.lon);
+    let m = matchNearbyRoutes(entries, pin);
+    if (!m.companies.length) {
+      // 駅間が長い区間では周辺駅が返らないことがあるので、3km先の8方向でも探す
+      const dLat = 3000 / 111000, dLon = 3000 / (111000 * Math.cos(pin.lat * Math.PI / 180));
+      const offs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+      const more = await Promise.all(offs.map(([a, b]) =>
+        fetchNearbyStations(pin.lat + a * dLat, pin.lon + b * dLon).catch(() => [])));
+      const seen = new Set(entries.map(e => `${e.name}|${e.line}|${e.lat}|${e.lon}`));
+      for (const e of more.flat()) {
+        const k = `${e.name}|${e.line}|${e.lat}|${e.lon}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (isFinite(e.lat) && distM(pin, e) <= 5500) entries.push(e);
+      }
+      m = matchNearbyRoutes(entries, pin);
+    }
+    if (seq !== nearbySeq || !pin) return; // ピンが動き直していたら捨てる
+    if (!m.companies.length) {
+      nearby = { companies: [], routes: new Set(), failed: true };
+      $("nearbyMsg").textContent = "周辺路線を判定できなかったので、全会社を表示しています";
+    } else {
+      nearby = { companies: m.companies, routes: m.routes, failed: false };
+      $("nearbyMsg").textContent = `周辺路線の会社だけ表示中：${m.companies.join("、")}` +
+        (m.nearest ? `（最寄り駅：${m.nearest}）` : "");
+    }
+  } catch (e) {
+    if (seq !== nearbySeq) return;
+    nearby = { companies: [], routes: new Set(), failed: true };
+    $("nearbyMsg").textContent = "周辺路線の確認に失敗したので、全会社を表示しています";
+  }
+  // 選択中の会社が周辺に無ければ外す（編集中のポイントは保持する）
+  if (!editingId && !$("fShowAll").checked && nearby && !nearby.failed &&
+      $("fCompany").value && !nearby.companies.includes($("fCompany").value)) {
+    selTypes = []; selBounds = [];
+    setCompanyRoute("", "", { from: "", to: "" });
+    renderList();
+    return;
+  }
+  refreshCompanyRoute();
+}
+/* 現在の選択を保ったまま会社・路線プルダウンを作り直す */
+function refreshCompanyRoute() {
+  setCompanyRoute($("fCompany").value, $("fRoute").value,
+    { from: $("fFrom").value, to: $("fTo").value });
 }
 
 /* 次駅の座標候補（HeartRails。Train Navi と同じデータ元） */
@@ -168,6 +328,7 @@ function setPin(lat, lon) {
     else pinMarker = L.marker([lat, lon]).addTo(map);
   }
   $("pinMsg").textContent = `地点: ${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+  updateNearby(); // 周辺路線の会社だけに絞る（1.3.0）
 }
 /* 一覧・マーカーは「3.ポイントの内容」で選んだ会社・路線のものだけ表示（1.2.0） */
 function visiblePoints() {
@@ -212,14 +373,51 @@ function renderList() {
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
       <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
-      <td style="white-space:nowrap"><button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
+      <td style="white-space:nowrap">${(p.audioUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button> ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
   renderMarkers();
 }
+/* 一覧での試聴（1.3.0）。音声ファイル優先、無ければ読み上げ文を端末音声で読む */
+function pointAudioUrl(url) { // Drive共有リンクは直リンクに変換（trainnavi.js 1.14.5 と同じ）
+  const s = String(url || "").trim();
+  const m = s.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*\bid=)([\w-]+)/)
+    || s.match(/drive\.usercontent\.google\.com\/download\?[^#]*\bid=([\w-]+)/);
+  return m ? `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t` : s;
+}
+function stopListAudio() {
+  if (playAudio) { try { playAudio.pause(); } catch (e) {} playAudio = null; }
+  try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+  playingId = null;
+  document.querySelectorAll("[data-play]").forEach(b => b.textContent = "▶ 再生");
+}
+function playPoint(p) {
+  if (playingId === p.id) { stopListAudio(); return; }
+  stopListAudio();
+  playingId = p.id;
+  const btn = document.querySelector(`[data-play="${CSS.escape(String(p.id))}"]`);
+  if (btn) btn.textContent = "■ 停止";
+  const done = () => { if (playingId === p.id) stopListAudio(); };
+  if (p.audioUrl) {
+    playAudio = new Audio(pointAudioUrl(p.audioUrl));
+    playAudio.onended = done;
+    playAudio.onerror = () => { done(); $("saveMsg").innerHTML = `<span class="ngt">音声を再生できませんでした</span>`; };
+    playAudio.play().catch(err => { done(); $("saveMsg").innerHTML = `<span class="ngt">再生失敗: ${esc(err.message)}</span>`; });
+  } else if (p.text && window.speechSynthesis) {
+    const u = new SpeechSynthesisUtterance(p.text);
+    u.lang = "ja-JP";
+    u.onend = done; u.onerror = done;
+    setTimeout(() => { if (playingId === p.id) speechSynthesis.speak(u); }, 50); // cancel直後のspeakが落ちるブラウザ対策
+  } else {
+    done();
+    $("saveMsg").innerHTML = `<span class="ngt">再生できる音声がありません</span>`;
+  }
+}
 $("tbl").addEventListener("click", e => {
-  const ed = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]");
+  const ed = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]"), pl = e.target.closest("[data-play]");
+  if (pl) { const p = points.find(x => String(x.id) === pl.dataset.play); if (p) playPoint(p); return; }
   if (ed) editPoint(ed.dataset.edit);
   if (del) {
+    if (playingId === del.dataset.del) stopListAudio();
     points = points.filter(p => p.id !== del.dataset.del);
     if (editingId === del.dataset.del) clearForm(true);
     renderList();
@@ -286,11 +484,9 @@ function editPoint(id) {
   const p = points.find(x => x.id === id);
   if (!p) return;
   editingId = id;
-  setCompanyRoute(p.company || "", p.route || "");
-  $("fFrom").value = p.fromStation || "";
-  $("fTo").value = p.toStation || "";
-  $("fTypes").value = [].concat(p.types || []).join("、");
-  $("fBounds").value = [].concat(p.bounds || []).join("、");
+  selTypes = condList(p.types); selBounds = condList(p.bounds);
+  setCompanyRoute(p.company || "", p.route || "",
+    { from: p.fromStation || "", to: p.toStation || "" });
   $("fText").value = p.text || "";
   $("fAudioFile").value = "";
   setFormAudio(p.audioUrl || "");
@@ -307,12 +503,16 @@ function clearForm(keepCompanyRoute) {
   const company = keepCompanyRoute ? $("fCompany").value : "";
   const route = keepCompanyRoute ? $("fRoute").value : "";
   editingId = null;
-  ["fFrom", "fTo", "fTypes", "fBounds", "fText"].forEach(id => $(id).value = "");
-  setCompanyRoute(company, route);
+  selTypes = []; selBounds = [];
+  $("fText").value = "";
+  setCompanyRoute(company, route, { from: "", to: "" });
   $("fAudioFile").value = "";
   setFormAudio("");
   $("fEnabled").checked = true;
   pin = null;
+  nearbySeq++; nearby = null;
+  $("nearbyMsg").textContent = "ピンを打つと、周辺路線の会社だけに絞り込みます";
+  refreshCompanyRoute();
   if (pinMarker) { pinMarker.remove(); pinMarker = null; }
   $("pinMsg").textContent = "まだ地点が選ばれていません";
   updateModeUI();
@@ -326,11 +526,10 @@ $("btnAdd").onclick = async () => {
   const fromStation = $("fFrom").value.trim(), toStation = $("fTo").value.trim();
   const text = $("fText").value.trim();
   let audioUrl = formAudioUrl;
-  const parseCond = v => [...new Set(v.split(/[,、/／]/).map(s => s.trim()).filter(Boolean))];
-  const types = parseCond($("fTypes").value), bounds = parseCond($("fBounds").value);
+  const types = [...new Set(selTypes)], bounds = [...new Set(selBounds)];
   const msg = t => { $("formMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
   if (!pin) return msg("先にマップで地点を打ってください");
-  if (!route || !fromStation || !toStation) return msg("会社・路線・手前駅・次駅を選んで／入れてください");
+  if (!company || !route || !fromStation || !toStation) return msg("会社・路線・手前駅・次駅を選んでください");
   if (fromStation === toStation) return msg("手前駅と次駅が同じです");
   $("btnAdd").disabled = true;
   // ファイルを選んだまま未アップロードなら、先にアップロードしてから追加する
@@ -408,43 +607,147 @@ $("btnSave").onclick = async () => {
   } finally { $("btnSave").disabled = false; }
 };
 
-/* 会社・路線プルダウン（manifest がマスタ。会社を選ぶと路線を絞り込む 1.2.0） */
+/* ---------- 会社・路線・駅・種別・行先のプルダウン（マスタ 1.3.0） ----------
+   会社・路線は manifest + route マスタ、手前駅・次駅は station マスタ、
+   種別は sujitype マスタ、行先は bound マスタから出す。ピンを打った後は
+   周辺路線の会社（と、その会社の周辺路線）だけに絞る。既存ポイントの値が
+   マスタに無い場合は「マスタ外」として保持し、勝手に消さない。 */
 function fillSelect(sel, values, placeholder, keep) {
   const all = [...values];
-  if (keep && !all.includes(keep)) all.unshift(keep); // 既存ポイントの値がマスタに無くても保持
+  const extra = keep && !all.includes(keep);
+  if (extra) all.unshift(keep);
   sel.innerHTML = `<option value="">${esc(placeholder)}</option>` +
-    all.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    all.map(v => `<option value="${esc(v)}">${esc(v)}${extra && v === keep ? "（マスタ外）" : ""}</option>`).join("");
   sel.value = keep || "";
 }
-function routesFor(company) {
-  if (company && companyRoutes.has(company)) return companyRoutes.get(company);
-  return [...new Set([...companyRoutes.values()].flat())].sort();
+function nearbyActive() {
+  return !!(pin && nearby && !nearby.failed && nearby.companies.length && !$("fShowAll").checked);
 }
-function setCompanyRoute(company, route) {
-  fillSelect($("fCompany"), [...companyRoutes.keys()].sort(), "（会社を選んでください）", company);
+function companiesFor() {
+  if (nearbyActive()) return nearby.companies;
+  return [...companyRoutes.keys()].sort();
+}
+function routesFor(company) {
+  let routes;
+  if (company && companyRoutes.has(company)) routes = companyRoutes.get(company);
+  else routes = [...new Set([...companyRoutes.values()].flat())].sort();
+  if (nearbyActive() && company) {
+    const near = routes.filter(r => nearby.routes.has(r));
+    if (near.length) return near; // 周辺路線が特定できている時はそれだけ
+  }
+  return routes;
+}
+/* 種別・行先の複数選択（未選択＝条件なし）。マスタ外の既存値も選択肢に残す */
+function renderCond(boxId, masterValues, selected, onChange) {
+  const box = $(boxId);
+  const route = $("fRoute").value;
+  if (!route) { box.innerHTML = `<span class="mut">路線を選ぶと候補が出ます</span>`; return; }
+  const values = [...masterValues];
+  const extras = selected.filter(v => !values.includes(v));
+  const all = [...values, ...extras];
+  if (!all.length) { box.innerHTML = `<span class="mut">マスタに候補がありません（条件なしで再生）</span>`; return; }
+  box.innerHTML = all.map(v =>
+    `<label class="condchip"><input type="checkbox" value="${esc(v)}"${selected.includes(v) ? " checked" : ""}>${esc(v)}${extras.includes(v) ? "（マスタ外）" : ""}</label>`).join("");
+  box.querySelectorAll("input[type=checkbox]").forEach(cb => cb.addEventListener("change", () => {
+    onChange([...box.querySelectorAll("input:checked")].map(x => x.value));
+  }));
+}
+function refreshDependents(from, to) {
+  const route = $("fRoute").value;
+  const stations = routeStations.get(route) || [];
+  fillSelect($("fFrom"), stations, route ? "（手前駅を選んでください）" : "（路線を選んでください）", from || "");
+  fillSelect($("fTo"), stations, route ? "（次駅を選んでください）" : "（路線を選んでください）", to || "");
+  renderCond("fTypes", routeTypes.get(route) || [], selTypes, v => { selTypes = v; });
+  renderCond("fBounds", routeBounds.get(route) || [], selBounds, v => { selBounds = v; });
+}
+function setCompanyRoute(company, route, keepStations) {
+  const ks = keepStations || { from: $("fFrom").value, to: $("fTo").value };
+  fillSelect($("fCompany"), companiesFor(), "（会社を選んでください）", company);
   fillSelect($("fRoute"), routesFor(company), "（路線を選んでください）", route);
+  refreshDependents(ks.from, ks.to);
+}
+function resetDependents() {
+  selTypes = []; selBounds = [];
+  refreshDependents("", "");
 }
 $("fCompany").addEventListener("change", () => {
   const company = $("fCompany").value;
   const cur = $("fRoute").value;
-  fillSelect($("fRoute"), routesFor(company), "（路線を選んでください）",
-    routesFor(company).includes(cur) ? cur : "");
+  const keep = routesFor(company).includes(cur) ? cur : "";
+  fillSelect($("fRoute"), routesFor(company), "（路線を選んでください）", keep);
+  if (!keep) resetDependents();
   renderList();
 });
-$("fRoute").addEventListener("change", renderList);
-async function loadCandidates() {
+$("fRoute").addEventListener("change", () => { resetDependents(); renderList(); });
+$("fShowAll").addEventListener("change", () => { refreshCompanyRoute(); renderList(); });
+$("fFrom").addEventListener("change", () => {
+  // 次駅が未選択なら、駅順で次の駅を入れておく（逆方向なら選び直し／⇄で入れ替え）
+  if ($("fTo").value) return;
+  const stations = routeStations.get($("fRoute").value) || [];
+  const i = stations.indexOf($("fFrom").value);
+  if (i >= 0 && i + 1 < stations.length) $("fTo").value = stations[i + 1];
+});
+$("btnSwapStations").addEventListener("click", () => {
+  const a = $("fFrom").value;
+  $("fFrom").value = $("fTo").value;
+  $("fTo").value = a;
+});
+
+const MASTER_BASE = "https://opensheet.elk.sh/1ZooIjdlOwsLZVjQv6KN53h4X2JYUyULYuJTuhbgk95s/";
+async function fetchJsonOrNull(url) {
   try {
-    const r = await fetch(WORKER_URL + "/manifest.json", { cache: "no-store" });
-    const d = await r.json();
-    companyRoutes = new Map();
-    for (const f of d.files || []) {
-      if (!f.company || !f.route) continue;
-      if (!companyRoutes.has(f.company)) companyRoutes.set(f.company, new Set());
-      companyRoutes.get(f.company).add(f.route);
-    }
-    for (const [c, set] of companyRoutes) companyRoutes.set(c, [...set].sort());
-    setCompanyRoute($("fCompany").value, $("fRoute").value);
-  } catch (e) { /* マスタが取れなければプルダウンは空のまま（既存ポイントの編集時は値だけ保持） */ }
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) { return null; }
+}
+function groupByRoute(rows, field, skipVia) {
+  const m = new Map();
+  for (const r of rows || []) {
+    const route = String((r && r["路線"]) || "").trim();
+    const v = String((r && r[field]) || "").trim();
+    if (!route || !v) continue;
+    if (skipVia && v.startsWith("via_")) continue;
+    if (!m.has(route)) m.set(route, []);
+    if (!m.get(route).includes(v)) m.get(route).push(v);
+  }
+  return m;
+}
+async function loadCandidates() {
+  const [manifest, routeRows, stationRows0, sujiRows, boundRows] = await Promise.all([
+    fetchJsonOrNull(WORKER_URL + "/manifest.json"),
+    fetchJsonOrNull(MASTER_BASE + "route"),
+    fetchJsonOrNull(WORKER_URL + "/master/stations.json"),
+    fetchJsonOrNull(MASTER_BASE + "sujitype"),
+    fetchJsonOrNull(MASTER_BASE + "bound"),
+  ]);
+  const stationRows = (Array.isArray(stationRows0) && stationRows0.length)
+    ? stationRows0 : await fetchJsonOrNull(MASTER_BASE + "station");
+
+  const cr = new Map(), rc = new Map();
+  const addPair = (company, route) => {
+    company = String(company || "").trim(); route = String(route || "").trim();
+    if (!company || !route) return;
+    if (!cr.has(company)) cr.set(company, new Set());
+    cr.get(company).add(route);
+    if (!rc.has(route)) rc.set(route, []);
+    if (!rc.get(route).includes(company)) rc.get(route).push(company);
+  };
+  for (const f of (manifest && manifest.files) || []) addPair(f.company, f.route);
+  for (const r of routeRows || []) addPair(r["会社"], r["路線"]);
+  if (cr.size) {
+    companyRoutes = new Map([...cr.entries()].map(([c, set]) => [c, [...set].sort()]));
+    routeCompanies = rc;
+  }
+  const st = groupByRoute(stationRows, "駅名", true);
+  if (st.size) routeStations = st;
+  const su = groupByRoute(sujiRows, "種別", false);
+  if (su.size) routeTypes = su;
+  const bo = groupByRoute(boundRows, "行先", false);
+  if (bo.size) routeBounds = bo;
+
+  refreshCompanyRoute();
+  if (pin) updateNearby(); // マスタが揃ってから周辺判定をやり直す
 }
 
 $("key").value = keyLoad();
