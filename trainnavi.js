@@ -1,4 +1,6 @@
-// trainnavi.js v1.14.3
+// trainnavi.js v1.14.4
+// 1.14.4: 次駅右下の残りキロ程を m 単位・単位なしの整数表示に変更（ユーザー要望。例 2.8km → 2800）。
+//        小窓（PiP）も同じ文字列を使うため同時に変わる。距離計算はそのまま。
 // 1.14.3: 地点トリガー音声に種別・行先の条件オプションを追加（ユーザー要望）。ポイントに types / bounds
 //        （配列、任意）がある時は、現在の列車の種別・行先（区間の停車行＋列車メタ）が条件のどれかに
 //        当てはまる時だけ再生する。条件なし（空・未設定）は従来どおり全列車で再生。表記ゆれ対策として
@@ -1113,9 +1115,9 @@
     document.getElementById("tnNextLbl").textContent = (phase === "end" || atStop) ? "" : "次は";
     const shown = phase === "end" ? endName : atStop ? "" : nextName;
     document.getElementById("tnNextTxt").textContent = shown;
-    // 次駅までの残りキロ程を右下に小さく（停車中・ブレーキ／ホーム中は出さない）
+    // 次駅までの残り距離を右下に小さく m 単位・単位なしで（停車中・ブレーキ／ホーム中は出さない）
     const remainD = (!atStop && !warn && !pf) ? pointRemainD(loc) : null;
-    const kmTxt = remainD != null && isFinite(remainD) ? `${(Math.max(0, remainD) / 1000).toFixed(1)}km` : "";
+    const kmTxt = remainD != null && isFinite(remainD) ? `${Math.round(Math.max(0, remainD))}` : "";
     document.getElementById("tnNextKm").textContent = kmTxt;
     document.getElementById("tnNext").classList.toggle("fit", shown.length > 5);
     document.getElementById("tnLed").classList.toggle("blink", warn || pf);
