@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.51 -->
+<!-- version: 1.33.52 -->
+<!-- 1.33.52: trainnavi.js 1.14.0（地点トリガー音声）・trainpos.js 1.48.3・timetable.js 1.22.1 -->
 <!-- 1.33.51: trainpos.js 1.48.2（ダイヤで2編成以上見えている列車は乗車記録の連結編成数でアイコンを増やさない。3473Mのアイコン6個積み上がり修正） -->
 <!-- 1.33.50: エリア〜路線の選択ボックスに「現在乗車中の路線に切替」ボタンを追加。自分の最新投稿（乗車記録）の路線へ切り替える -->
 <!-- 1.33.47: trainnavi.js 1.13.3（最終フェーズ連呼の間を0.3秒/2秒交互・「しょていていもくn」表記に） -->
@@ -680,11 +681,11 @@
 <script src="logs.js?v=1.2.1"></script>
 <script src="idbcache.js?v=1.0.0"></script>
 <script src="dayrule.js?v=1.2.0"></script>
-<script src="timetable.js?v=1.22.0"></script>
-<script src="trainnavi.js?v=1.13.3"></script>
+<script src="timetable.js?v=1.22.1"></script>
+<script src="trainnavi.js?v=1.14.0"></script>
 <script src="diagram_static.js?v=1.5.0"></script>
 <script src="pass_estimate.js?v=1.0.0"></script>
-<script src="trainpos.js?v=1.48.2"></script>
+<script src="trainpos.js?v=1.48.3"></script>
 <script>initNav("乗車路線マップ確認用");</script>
 <script>
 const username = checkLogin();

@@ -1,5 +1,6 @@
 // timetable.js
-// version: 1.22.0
+// version: 1.22.1
+// 1.22.1: Train Navi の entry に会社・路線を追加（地点トリガー音声の絞り込み用。trainnavi.js 1.14.0）
 // 1.22.0: 同名路線の全会社を合体表示。routeList が複数会社のダイヤを合体して返す時（merged）は会社で絞らず路線だけで絞る。シートは会社込みで引く
 // 1.21.0: 臨時列車が別ファイル(extras)になるのに対応。routeList に upcoming を渡し、昨日以降に運転日がある臨時列車を足す（取れなければ従来どおり）
 // 1.20.0: ダイヤを静的JSON（diagram_static.js）から読む。無い／壊れてたら従来どおりスプシから直接取る
@@ -513,7 +514,7 @@ function ttExtractFromSheet(d, rows, stationName, routeVal, orderList) {
   // スタフの「前の列車・次の列車」用：この運用シートの全列車（シートの並び順）。押された時に初めて中身を作る
   const seq = groups.map(group => ({
     trainNumber: group[0]["列車番号"] || "", unban: d["運番"] || "",
-    build() { return ttBuildSeqEntry(d["運番"] || "", group, parseInt(d["両数"], 10) || 0); }
+    build() { const e = ttBuildSeqEntry(d["運番"] || "", group, parseInt(d["両数"], 10) || 0); e.company = d["会社"] || ""; e.route = d["路線"] || routeVal || ""; return e; }
   }));
   groups.forEach((group, gi) => {
     // この列車にその駅が無ければ、時刻の解析などを丸ごと飛ばす
@@ -563,7 +564,8 @@ function ttExtractFromSheet(d, rows, stationName, routeVal, orderList) {
 
       out.push({ sign, entry: {
         hour: Number(hm[1]), minute: Number(hm[2]), bound, type, dayType, isExtra, source: "diagram",
-        unban: d["運番"] || "", trainNumber: row["列車番号"] || "", stops, seq, seqIdx: gi, cars: parseInt(d["両数"], 10) || 0
+        unban: d["運番"] || "", trainNumber: row["列車番号"] || "", stops, seq, seqIdx: gi, cars: parseInt(d["両数"], 10) || 0,
+        company: d["会社"] || "", route: d["路線"] || routeVal || ""
       } });
     });
   });

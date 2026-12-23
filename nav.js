@@ -2,7 +2,8 @@
  * nav.js — 共通ヘッダー管理ファイル
  * 新しいページを追加するときは NAV_LINKS だけ編集してください
  *
- * version: 1.8.0
+ * version: 1.8.1
+ * 1.8.1: 運営の「ダイヤ管理」ポップアップに「Train Navi 地点音声」（navi_points.html）を追加
  * 1.8.0: メニューに「箱ダイヤ」（hakodia.html）と「ダイヤグラム」（diagraph.html）を追加
  * 1.7.0: 運営ログイン時だけ、ヘッダーに「ダイヤ管理」ボタンを追加（押すと「ダイヤ管理ページ」「JSONジェネレーター」へのリンクが出る）
  * 1.6.5: (1) メニュー（.nav-dropdown）にmax-height + overflow-y:autoを追加。
@@ -358,6 +359,7 @@ function initNav(pageTitle) {
          <div class="nav-dia-pop" id="navDiaPop">
            <a href="dia_admin.html">✏️ ダイヤ管理ページ</a>
            <a href="generator.html">⚙️ JSONジェネレーター</a>
+           <a href="navi_points.html">📍 Train Navi 地点音声</a>
          </div>
        </div>`
     : "";

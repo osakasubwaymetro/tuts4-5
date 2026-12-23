@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Train Navi 地点音声（運営）</title>
+<!-- version: 1.0.0 -->
+<!-- 1.0.0: 新規作成。Train Navi の地点トリガー音声を運営がマップで登録するページ。
+     保存は Worker の POST /api/navi-points（全体置き換え）、読み込みは GET /navi-points.json。
+     方向は「手前駅 → 次駅」の順で表す。登録時に次駅までの残り距離（remainM）を計算して保存する。 -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--sub:#667;--bd:#d5d9df;--ac:#1f6feb;--ng:#c62828;--ok:#2e7d32}
+@media (prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--tx:#e6e8eb;--sub:#9aa3ad;--bd:#343b44;--ac:#5b9dff;--ng:#ff6b6b;--ok:#6fcf7a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,sans-serif}
+main{padding:12px 16px 90px}h2{font-size:15px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px}
+label{display:block;font-size:12px;color:var(--sub);margin:6px 0 2px}
+input,select,button,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:5px 7px;max-width:100%}
+button{background:var(--ac);color:#fff;border:0;padding:7px 12px;cursor:pointer}button.sub{background:var(--bg);color:var(--tx);border:1px solid var(--bd)}button.ng{background:var(--ng)}button.sm{padding:3px 8px;font-size:12px}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}.row>div{flex:1 1 150px}
+table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px solid var(--bd);padding:4px;text-align:left;vertical-align:top}
+.mut{color:var(--sub);font-size:12px}.ok{color:var(--ok)}.ngt{color:var(--ng)}
+#gate{padding:40px 16px;text-align:center}
+#map{height:420px;width:100%;border-radius:8px;overflow:hidden;z-index:0}
+.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<main id="app">
+<div class="card">
+  <h2>1. 接続</h2>
+  <div class="row">
+    <div><label>合言葉(初回だけ入力。このブラウザに保存されます。ダイヤ管理と共通)</label><input id="key" type="password" autocomplete="off" style="width:100%"></div>
+    <div style="flex:0 0 auto"><button id="btnLoad" type="button">登録済みを読み込む</button></div>
+  </div>
+  <div id="connMsg" class="mut"></div>
+</div>
+
+<div class="card">
+  <h2>2. マップで地点を打つ</h2>
+  <div class="mut">マップをクリック（タップ）すると、その位置が音声を流す地点になります。方向は「手前駅 → 次駅」の順で決まります（逆方向で鳴らしたい時は、手前駅と次駅を入れ替えたポイントを別に登録してください）。</div>
+  <div id="map" style="margin-top:8px"></div>
+  <div id="pinMsg" class="mut" style="margin-top:6px">まだ地点が選ばれていません</div>
+</div>
+
+<div class="card">
+  <h2>3. ポイントの内容</h2>
+  <div class="row">
+    <div><label>会社</label><input id="fCompany" list="companyList" autocomplete="off" placeholder="例: 大阪メトロ" style="width:100%"><datalist id="companyList"></datalist></div>
+    <div><label>路線</label><input id="fRoute" list="routeList" autocomplete="off" placeholder="例: 大阪メトロ谷町線" style="width:100%"><datalist id="routeList"></datalist></div>
+  </div>
+  <div class="row">
+    <div><label>手前駅（この駅を出たあと）</label><input id="fFrom" autocomplete="off" placeholder="例: 天王寺" style="width:100%"></div>
+    <div><label>次駅（この駅の手前で鳴る）</label><input id="fTo" autocomplete="off" placeholder="例: 阿倍野" style="width:100%"></div>
+  </div>
+  <div class="row">
+    <div style="flex:2 1 260px"><label>読み上げ文（合成音声で読む文。既存ファイルだけの時は空でも可）</label><input id="fText" autocomplete="off" placeholder="例: まもなく、○○です" style="width:100%"></div>
+  </div>
+  <div class="row">
+    <div style="flex:2 1 260px"><label>既存音声ファイルURL（任意。あれば合成より優先。サイトの navi-audio/ に置いたファイルなど）</label><input id="fAudio" autocomplete="off" placeholder="https://osakasubwaymetro.github.io/tuts4-5/navi-audio/xxx.wav" style="width:100%"></div>
+    <div style="flex:0 0 auto"><label><input type="checkbox" id="fEnabled" checked> 有効</label></div>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <div style="flex:0 0 auto"><button id="btnAdd" type="button">この内容で一覧に追加</button> <button class="sub" id="btnClearForm" type="button">入力をクリア（新規）</button></div>
+    <div class="mut" id="formMsg"></div>
+  </div>
+  <div class="mut" style="margin-top:6px">追加・編集・削除は下の一覧に反映されるだけで、まだ保存されません。「保存する」を押すと全ポイントがまとめて保存されます。次駅までの残り距離は、追加時に次駅の座標（HeartRails）から自動で計算します。</div>
+</div>
+
+<div class="card">
+  <h2>4. ポイント一覧 <span class="mut" id="listCount"></span></h2>
+  <div class="scroll"><table id="tbl"></table></div>
+  <div class="row" style="margin-top:10px">
+    <div style="flex:0 0 auto"><button id="btnSave" type="button">保存する</button> <button class="sub" id="btnReload" type="button">保存せず読み直す</button></div>
+    <div class="mut" id="saveMsg"></div>
+  </div>
+</div>
+</main>
+<div id="gate" hidden>このページは運営アカウント専用です。</div>
+
+<script src="nav.js"></script>
+<script>initNav("地点音声");</script>
+<script>
+"use strict";
+const WORKER_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const keyLoad = () => { try { return localStorage.getItem("gen_key") || ""; } catch (e) { return ""; } };
+const keySave = v => { try { localStorage.setItem("gen_key", v); } catch (e) {} };
+
+/* 運営だけ(見た目の入口の制限。実際の保護は合言葉) */
+if (localStorage.getItem("username") !== "運営") { $("app").hidden = true; $("gate").hidden = false; }
+
+let points = [];        // 編集中の一覧
+let pin = null;         // マップで打った地点 {lat, lon}
+let editingId = null;   // 編集中のポイントID（null なら新規追加）
+let map = null, pinMarker = null;
+const pointMarkers = new Map();
+
+function distM(a, b) {
+  const R = 6371000, rad = x => x * Math.PI / 180;
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/* 次駅の座標候補（HeartRails。Train Navi と同じデータ元） */
+async function stationCoords(name) {
+  const q = encodeURIComponent(String(name).replace(/駅$/, ""));
+  const r = await fetch(`https://express.heartrails.com/api/json?method=getStations&name=${q}`);
+  const d = await r.json();
+  return ((d.response && d.response.station) || [])
+    .map(x => ({ lat: Number(x.y), lon: Number(x.x) }))
+    .filter(c => isFinite(c.lat) && isFinite(c.lon));
+}
+
+/* ---------- マップ ---------- */
+function initMap() {
+  if (map || typeof L === "undefined") return;
+  map = L.map("map").setView([34.75, 135.5], 11);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+  }).addTo(map);
+  map.on("click", e => setPin(e.latlng.lat, e.latlng.lng));
+}
+function setPin(lat, lon) {
+  pin = { lat, lon };
+  if (map) {
+    if (pinMarker) pinMarker.setLatLng([lat, lon]);
+    else pinMarker = L.marker([lat, lon]).addTo(map);
+  }
+  $("pinMsg").textContent = `地点: ${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+}
+function renderMarkers() {
+  if (!map) return;
+  for (const [id, m] of pointMarkers) {
+    if (!points.some(p => p.id === id)) { m.remove(); pointMarkers.delete(id); }
+  }
+  for (const p of points) {
+    const label = `${p.route} ${p.fromStation}→${p.toStation}${p.enabled ? "" : "（無効）"}`;
+    if (pointMarkers.has(p.id)) {
+      pointMarkers.get(p.id).setLatLng([p.lat, p.lon]).bindTooltip(label);
+    } else {
+      const m = L.circleMarker([p.lat, p.lon], { radius: 7, color: p.enabled ? "#1f6feb" : "#999" })
+        .addTo(map).bindTooltip(label);
+      m.on("click", () => editPoint(p.id));
+      pointMarkers.set(p.id, m);
+    }
+  }
+}
+
+/* ---------- 一覧 ---------- */
+function renderList() {
+  $("listCount").textContent = `(${points.length}件)`;
+  $("tbl").innerHTML = "<tr><th>会社</th><th>路線</th><th>区間（方向）</th><th>次駅まで</th><th>読み上げ文 / 音声ファイル</th><th>状態</th><th></th></tr>" +
+    points.map(p => `<tr>
+      <td>${esc(p.company)}</td><td>${esc(p.route)}</td>
+      <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
+      <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}</td>
+      <td>${p.enabled ? "有効" : "無効"}</td>
+      <td style="white-space:nowrap"><button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
+      <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
+  renderMarkers();
+}
+$("tbl").addEventListener("click", e => {
+  const ed = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]");
+  if (ed) editPoint(ed.dataset.edit);
+  if (del) {
+    points = points.filter(p => p.id !== del.dataset.del);
+    if (editingId === del.dataset.del) clearForm();
+    renderList();
+    $("saveMsg").textContent = "一覧から消しました（保存するまで反映されません）";
+  }
+});
+
+function editPoint(id) {
+  const p = points.find(x => x.id === id);
+  if (!p) return;
+  editingId = id;
+  $("fCompany").value = p.company || "";
+  $("fRoute").value = p.route || "";
+  $("fFrom").value = p.fromStation || "";
+  $("fTo").value = p.toStation || "";
+  $("fText").value = p.text || "";
+  $("fAudio").value = p.audioUrl || "";
+  $("fEnabled").checked = p.enabled !== false;
+  setPin(p.lat, p.lon);
+  if (map) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 14));
+  $("btnAdd").textContent = "この内容で一覧を更新";
+  $("formMsg").textContent = "編集中（マップをクリックし直すと地点も変わります）";
+}
+function clearForm() {
+  editingId = null;
+  ["fCompany", "fRoute", "fFrom", "fTo", "fText", "fAudio"].forEach(id => $(id).value = "");
+  $("fEnabled").checked = true;
+  $("btnAdd").textContent = "この内容で一覧に追加";
+  $("formMsg").textContent = "";
+}
+$("btnClearForm").onclick = clearForm;
+
+$("btnAdd").onclick = async () => {
+  const company = $("fCompany").value.trim(), route = $("fRoute").value.trim();
+  const fromStation = $("fFrom").value.trim(), toStation = $("fTo").value.trim();
+  const text = $("fText").value.trim(), audioUrl = $("fAudio").value.trim();
+  const msg = t => { $("formMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
+  if (!pin) return msg("先にマップで地点を打ってください");
+  if (!route || !fromStation || !toStation) return msg("路線・手前駅・次駅を入れてください");
+  if (fromStation === toStation) return msg("手前駅と次駅が同じです");
+  if (!text && !audioUrl) return msg("読み上げ文か音声ファイルURLのどちらかを入れてください");
+  if (audioUrl && !/^https?:\/\/[^\s]+$/i.test(audioUrl)) return msg("音声ファイルURLは http:// か https:// で始めてください");
+  $("btnAdd").disabled = true;
+  let remainM = null, note = "";
+  try {
+    const cands = await stationCoords(toStation);
+    if (cands.length) {
+      // 地点に一番近い候補を次駅とみなす（同名駅対策）
+      const c = cands.reduce((b, x) => distM(pin, x) < distM(pin, b) ? x : b, cands[0]);
+      remainM = Math.round(distM(pin, c));
+      note = `次駅まで約${remainM}m`;
+    } else note = "次駅の座標が取れなかったので、残り距離は再生側で計算します";
+  } catch (e) { note = "次駅の座標取得に失敗（残り距離は再生側で計算します）"; }
+  const p = {
+    id: editingId || ("p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)),
+    company, route, fromStation, toStation,
+    lat: Math.round(pin.lat * 1e6) / 1e6, lon: Math.round(pin.lon * 1e6) / 1e6,
+    remainM, text, audioUrl, enabled: $("fEnabled").checked,
+  };
+  const i = points.findIndex(x => x.id === p.id);
+  if (i >= 0) points[i] = p; else points.push(p);
+  renderList();
+  $("formMsg").innerHTML = `<span class="ok">一覧に${i >= 0 ? "更新" : "追加"}しました（${esc(note)}）。保存するまで反映されません</span>`;
+  editingId = p.id;
+  $("btnAdd").textContent = "この内容で一覧を更新";
+  $("btnAdd").disabled = false;
+};
+
+/* ---------- 読み込み・保存 ---------- */
+async function loadPoints() {
+  const r = await fetch(WORKER_URL + "/navi-points.json", { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const d = await r.json();
+  points = Array.isArray(d.points) ? d.points : [];
+  clearForm();
+  renderList();
+  return d;
+}
+$("btnLoad").onclick = async () => {
+  keySave($("key").value);
+  try {
+    const d = await loadPoints();
+    $("connMsg").innerHTML = `<span class="ok">読み込みOK</span> ${points.length}件` + (d.updated ? `（最終更新 ${esc(d.updated)}）` : "");
+  } catch (e) { $("connMsg").innerHTML = `<span class="ngt">読み込み失敗: ${esc(e.message)}</span>`; }
+};
+$("btnReload").onclick = () => $("btnLoad").click();
+$("btnSave").onclick = async () => {
+  keySave($("key").value);
+  if (!$("key").value) { $("saveMsg").innerHTML = `<span class="ngt">合言葉を入れてください</span>`; return; }
+  $("btnSave").disabled = true;
+  try {
+    const r = await fetch(WORKER_URL + "/api/navi-points", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Tuts4-Key": $("key").value },
+      body: JSON.stringify({ points }),
+    });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || (d && d.ok === false)) {
+      const er = (d && d.error) || {};
+      throw new Error((er.message || ("HTTP " + r.status)) + (er.details ? " " + JSON.stringify(er.details).slice(0, 300) : ""));
+    }
+    $("saveMsg").innerHTML = `<span class="ok">保存しました（${points.length}件${d && d.unchanged ? "・変更なし" : ""}）</span>`;
+  } catch (e) {
+    $("saveMsg").innerHTML = `<span class="ngt">保存失敗: ${esc(e.message)}</span>`;
+  } finally { $("btnSave").disabled = false; }
+};
+
+/* 会社・路線の候補（manifest から） */
+async function loadCandidates() {
+  try {
+    const r = await fetch(WORKER_URL + "/manifest.json", { cache: "no-store" });
+    const d = await r.json();
+    const companies = [...new Set((d.files || []).map(f => f.company).filter(Boolean))].sort();
+    const routes = [...new Set((d.files || []).map(f => f.route).filter(Boolean))].sort();
+    $("companyList").innerHTML = companies.map(c => `<option value="${esc(c)}">`).join("");
+    $("routeList").innerHTML = routes.map(c => `<option value="${esc(c)}">`).join("");
+  } catch (e) { /* 候補が無くても手入力で使える */ }
+}
+
+$("key").value = keyLoad();
+initMap();
+loadCandidates();
+loadPoints().then(d => {
+  $("connMsg").textContent = `登録済み ${points.length}件` + (d.updated ? `（最終更新 ${d.updated}）` : "");
+}).catch(e => { $("connMsg").innerHTML = `<span class="ngt">読み込み失敗: ${esc(e.message)}</span>`; });
+</script>
+</body>
+</html>

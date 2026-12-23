@@ -1,4 +1,5 @@
-// trainpos.js v1.48.2
+// trainpos.js v1.48.3
+// 1.48.3: Train Navi の entry に会社・路線を追加（地点トリガー音声の絞り込み用。trainnavi.js 1.14.0）
 // 1.48.2: ダイヤ側で2編成以上（併結のメンバー2つ以上）が見えている列車は、その編成数を正とし、
 //         乗車記録の「連結編成数」や車番投稿の編成位置で枠をそれ以上増やさないようにした。
 //         乗車記録の連結編成数が誤って大きく入っていると（例：3473Mに6）、アイコンが
@@ -1694,7 +1695,7 @@
       };
     });
     const first = train.stops.find(s => s.bound) || train.stops[0] || {};
-    return { unban: train.unban, trainNumber: train.trainNumber, type: first.type || "", bound: first.bound || "", stops, cars: train.cars || 0 };
+    return { unban: train.unban, trainNumber: train.trainNumber, type: first.type || "", bound: first.bound || "", stops, cars: train.cars || 0, company: train.company || (st.ctx && st.ctx.company) || "", route: train.srcRoute || (st.ctx && st.ctx.routeVal) || "" };
   }
   // trains：併結でまとめた列車たち（あれば両数を足した値を渡す）
   // アイコンを押した時の選択（時刻表／乗車記録を上げる）
