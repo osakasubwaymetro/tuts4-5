@@ -1,4 +1,7 @@
-// trainnavi.js v1.14.8
+// trainnavi.js v1.14.9
+// 1.14.9: 最終フェーズの生成単位を変更（ユーザー要望）。「しょていていもくn」を1文で生成せず、
+//        「しょていていもく」で1パーツ、「n」（両数）で1パーツとして別々に生成して組み立てる。
+//        パーツ間は PART_GAP（0.5秒）、連呼の間は従来どおり0.3秒/2秒の交互。両数未設定時は「停車」連呼のまま。
 // 1.14.8: 地点放送とフェーズ放送の重なりを許可（ユーザー要望。車内放送を鳴らす用途）。
 //        地点放送は別系統（pointSrc / pointSpeaking）で再生し、フェーズ放送の再生中でも
 //        保留せず到達即再生する。フェーズ放送同士の排他（playParts / sayDefault が前の
@@ -404,11 +407,15 @@
     if (phase === "depart") return name ? ["次は", name, "停車"] : null; // 次は/□/停車
     if (phase === "brake") return ["停車", "停車", "停車", "停車"];       // 停車/停車/停車/停車（4コール）
     if (phase === "pfend") return [c, "停車", c, "停車"];                // n両/停車 ×2サイクル
-    if (phase === "mid") return Array(16).fill(cars ? "しょていていもく" + cars : "停車"); // しょていていもくn連呼（間は MID_GAPS で交互）
+    if (phase === "mid") return cars ? Array.from({ length: 16 }, () => ["しょていていもく", String(cars)]).flat() : Array(16).fill("停車"); // しょていていもく/n 連呼（生成は別パーツ、間は MID_GAPS_CARS）
     return null;
   }
-  const MID_GAPS = [0.3, 2]; // 最終フェーズの連呼の間（秒）。0.3→2→0.3…と交互に入れる
-  const partsText = parts => (parts.length > 4 && parts.every(p => p === parts[0]) ? [parts[0], parts[0]] : parts).join("、") + "。"; // 端末の音声に切り替える時の読み（連呼は2回分だけ）
+  const MID_GAPS = [0.3, 2]; // 最終フェーズ（両数未設定「停車」）の連呼の間（秒）。0.3→2→0.3…と交互に入れる
+  const MID_GAPS_CARS = [PART_GAP, 0.3, PART_GAP, 2]; // 「しょていていもく」→「n」は PART_GAP、連呼の間は0.3→2の交互
+  const partsText = parts => { // 端末の音声に切り替える時の読み（連呼は2回分だけ）
+    if (parts.length > 4 && parts.every((p, i) => p === parts[i % 2])) return parts.slice(0, 4).join("、") + "。";
+    return parts.join("、") + "。";
+  };
   const trimMemo = new WeakMap();
   function trimInfo(buf) { // 前後の無音を詰めた再生範囲（秒）
     let r = trimMemo.get(buf); if (r) return r;
@@ -1241,7 +1248,7 @@
     else if (phase === "pfend") { if (once("pfend:" + k)) say(partsFor("pfend", nextName, cars)); }
     else if (phase === "mid") {
       // 停まるまで繰り返す（前の連呼が終わったらすぐ次を続ける。間は 0.3/2 秒の交互）
-      if (!nv.speaking) say(partsFor("mid", nextName, cars), MID_GAPS);
+      if (!nv.speaking) say(partsFor("mid", nextName, cars), cars ? MID_GAPS_CARS : MID_GAPS);
     } else if (phase === "stopped" || phase === "end") {
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
     }
