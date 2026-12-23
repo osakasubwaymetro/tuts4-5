@@ -1,4 +1,10 @@
-// trainnavi.js v1.16.0
+// trainnavi.js v1.16.1
+// 1.16.1: 号車オフセットの二重適用を修正（ユーザー指摘）。判定距離 D は GPS 残り距離から
+//        （号車−1）×20m を引いた先頭基準の値なので、地点放送のしきい値は remainM そのまま。
+//        GPS 残り距離で見れば発火位置は remainM＋（号車−1）×20m（例 remainM=500:
+//        1号車=GPS残り500m / 2号車=520m / 3号車=540m）で、先頭が常に remainM 地点で鳴る。
+//        従来はしきい値側でも引いていたため、自分の号車が地点を通過するまで遅れていた。
+//        フェーズ判定・次駅残り距離表示は従来どおり先頭基準 D のまま（変更なし）。
 // 1.16.0: 車掌モードを作り直し（ユーザー要望。参考動画が差し替わり、JR西日本の
 //        タブレット放送アプリ TrainAnnounce 再現動画の画面に合わせた）。
 //        一覧画面（黒地：乗務列車選択・列車番号 種別／行先・放送方法・放送言語、
@@ -1520,7 +1526,10 @@
   // ポイント: {id, company, route, fromStation, toStation, lat, lon, remainM, text, audioUrl, enabled,
   //            types?, bounds?}  types/bounds は種別・行先の条件（配列。空・未設定なら条件なし）
   // 方向は fromStation -> toStation。remainM は地点から次駅までの距離（m、登録時に計算）。
-  const pointThreshold = (remainM, carPos) => remainM - (Math.max(1, carPos) - 1) * CAR_LEN; // 自分の号車が地点を通過する残り距離
+  // しきい値は先頭基準 D に対する値。D 自体が GPS 残り距離−（号車−1）×20m（先頭基準）なので
+  // しきい値は remainM そのまま（号車ぶんは D 側で適用済み。ここで引くと二重になる）。
+  // GPS 残り距離で見た発火位置は remainM＋（号車−1）×20m（後ろの号車ほど GPS 残りが大きい時点で鳴る）。
+  const pointThreshold = (remainM, carPos) => remainM;
   function pointSegIndex(p) { // この列車でポイントの区間が何番目の区間か（無ければ -1）
     const ev = nv.ev; if (!ev) return -1;
     for (let k = 0; k + 1 < ev.length; k++) {
