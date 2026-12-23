@@ -1,4 +1,8 @@
-// version: 1.63.6
+// version: 1.63.7
+// 1.63.7: 「過去の乗車記録から選ぶ」の併結候補の右側表示に列車番号を追加。
+//         従来は併結候補だけ「運番A + 運番B」で列番が出なかったため、
+//         「3473M(運番A + 運番B)」形式にした（列番が無い場合は従来どおり運番だけ）。
+//         表示だけの変更で、候補の絞り込み・併結判定・車番自動入力には影響しない。
 // 1.63.6: 「過去の乗車記録から選ぶ」のダイヤ候補で、同じ分に出る別々の列車まで併結として
 //         まとめてしまい、連結編成数が水増しされる不具合を修正（例：京都14:30発は
 //         新快速3473M・新快速3468M・特急はるか1035Mが同じ分に出るため、3473Mを選ぶと
@@ -2384,9 +2388,16 @@ function renderHistoryPopupList(candidates, routeVal, boardingStation, dirVal) {
         item.style.justifyContent = "space-between";
         item.style.alignItems = "center";
         item.style.gap = "8px";
+        const unbanLabel = c.coupled
+          ? [...new Set(c.coupled.map(m => `運番${m.unban}`))].join(" + ")
+          : `運番${c.unban}`;
+        const coupledTrainNumber = c.coupled
+          ? [...new Set(c.coupled.map(m => m.trainNumber).filter(Boolean))][0]
+          : c.trainNumber;
+        const rightLabel = coupledTrainNumber ? `${coupledTrainNumber}(${unbanLabel})` : unbanLabel;
         item.innerHTML = `
           <span>${mainLabel}</span>
-          <span style="color:#999; font-size:12px; white-space:nowrap;">${c.coupled ? [...new Set(c.coupled.map(m => `運番${m.unban}`))].join(" + ") : (c.trainNumber ? `${c.trainNumber}(運番${c.unban})` : `運番${c.unban}`)}</span>
+          <span style="color:#999; font-size:12px; white-space:nowrap;">${rightLabel}</span>
         `;
       } else {
         const dest = sujitypeBoundHtml(routeVal, c.type, c.bound || "") || (c.bound ? sjEsc(c.bound) + "行" : "");
