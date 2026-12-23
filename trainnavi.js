@@ -1,4 +1,12 @@
-// trainnavi.js v1.14.5
+// trainnavi.js v1.14.6
+// 1.14.6: 地点音声が鳴らない不具合の再修正（実機報告：D1902H 京橋→守口市、1.14.5 でも無音）。
+//        地点が京橋の約228m先（remainM 5025 / 駅間5221m）で発車アナウンスとほぼ同時のため、
+//        保留中に発車アナウンスが鳴っている間に「地点を300m過ぎたら破棄」に掛かっていた
+//        （デバッグ自動走行×8では実時間約2秒で300m進むため確実に破棄される）。
+//        対策：①既存アナウンス再生中・競合フェーズ中は破棄しない（絶対上限は地点から1500m）。
+//        ②手前駅に停車している間から armed にする（区間開始直後の地点でも拾う）。
+//        ③デバッグ自動走行をONにした時にポイントを再読込する（登録後に開き直さなくてよい）。
+//        ④デバッグ表示に地点音声の状態（件数・armed/保留・直近イベント・エラー）を出す。
 // 1.14.5: 地点音声の Google ドライブ共有リンク（/file/d/…/view）を直リンクに変換して取得する修正。
 //        view リンクは HTML が返り CORS でも弾かれるため、音声ファイルが無音になっていた
 //        （実機報告：京阪快速急行 D1902H・京橋→守口市、text 空・Drive view リンク）。
@@ -760,6 +768,7 @@
       nv.spoken = new Set(); nv.lastMid = 0; nv.midK = -1; nv.pointArmed = new Set(); nv.pointPending = [];
       m.k = 0; m.mode = "stop"; m.dwell = 0; m.run = false; m.L = segLen(0); m.D = m.L; m.v = 0;
       m.timer = setInterval(simStep, 200);
+      loadPoints(nv.token); // 登録したての地点も拾う（1.14.6）
     }
     simUi(); tick();
   }
@@ -1045,8 +1054,9 @@
         if (nv.sayTok !== my) return;
         if (nv.audio.state !== "running") { try { await Promise.race([nv.audio.resume(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} }
         if (nv.sayTok !== my) return;
-        if (nv.audio.state === "running" && playParts([buf], [p.text || "地点音声"])) return;
-      } catch (e) { /* 読み上げ文へフォールバック */ }
+        if (nv.audio.state === "running" && playParts([buf], [p.text || "地点音声"])) { nv.pointLog = "再生開始"; return; }
+        nv.pointLog = "再生不可 audio=" + (nv.audio && nv.audio.state);
+      } catch (e) { nv.pointLog = "取得/デコード失敗: " + (e && e.message); /* 読み上げ文へフォールバック */ }
       if (nv.sayTok !== my) return;
       nv.speaking = false;
     }
@@ -1060,7 +1070,12 @@
     return null;
   }
   function checkPoints(loc, phase) {
-    if (!loc || loc.kind !== "run" || !(nv.points || []).length) return;
+    if (!loc || !(nv.points || []).length) return;
+    if (loc.kind === "stop") { // 手前駅に停車中から armed にする（区間開始直後の地点でも拾う。1.14.6）
+      for (const p of nv.points) if (pointSegIndex(p) === loc.k) nv.pointArmed.add("point:" + p.id + ":" + loc.k);
+      return;
+    }
+    if (loc.kind !== "run") return;
     const D = pointRemainD(loc);
     if (D == null) return;
     const k = loc.k;
@@ -1080,21 +1095,28 @@
       if (D > thr + 20) { nv.pointArmed.add(key); continue; }
       if (D <= thr) {
         // 地点より手前で見ていた（armed）時だけ鳴らす。開始時点で既に過ぎていたら鳴らさない
-        if (nv.pointArmed.has(key)) nv.pointPending.push({ key, k, p, thr });
+        if (nv.pointArmed.has(key)) { nv.pointPending.push({ key, k, p, thr }); nv.pointLog = `保留 D=${Math.round(D)} thr=${Math.round(thr)}`; }
         else nv.spoken.add(key);
       }
     }
     // 保留分の再生（既存フェーズが最優先。地点音声は割り込みで既存を止めない）
     const blocking = phase === "brake" || phase === "pfend" || phase === "mid"
       || (phase === "depart" && !nv.spoken.has("depart:" + k)); // 出発アナウンスがまだなら、その後に回す
+    // 保留分は、鳴らせる状態になったら破棄判定より先に鳴らす（1.14.6）。
+    // 発車直後の地点は発車アナウンスと重なり、デバッグ倍速では実時間数秒で300m進むため、
+    // アナウンス終了直後に「300m過ぎ」で捨ててしまう競合があった。絶対上限は地点から1500m。
+    if (!blocking && !nv.speaking && nv.pointPending.length && D >= nv.pointPending[0].thr - 1500) {
+      const x = nv.pointPending.shift();
+      nv.spoken.add(x.key);
+      sayPoint(x.p);
+      return;
+    }
     nv.pointPending = nv.pointPending.filter(x => {
-      if (D < x.thr - 300) { nv.spoken.add(x.key); return false; } // 過ぎすぎたら破棄
+      if (D < x.thr - 1500) {
+        nv.spoken.add(x.key); nv.pointLog = `破棄 D=${Math.round(D)} thr=${Math.round(x.thr)}`; return false;
+      }
       return true;
     });
-    if (blocking || nv.speaking || !nv.pointPending.length) return;
-    const x = nv.pointPending.shift();
-    nv.spoken.add(x.key);
-    sayPoint(x.p);
   }
 
   // ---------- 周期処理 ----------
@@ -1167,6 +1189,7 @@
         (loc && loc.kind === "run" ? `次駅まで ${loc.D != null ? Math.round(loc.D) + "m" : "(時刻判定) 残り" + Math.round(loc.R) + "秒"} / 速度 ${loc.v != null ? (loc.v * 3.6).toFixed(0) + "km/h" : "-"} / 発車から ${Math.round(loc.t || 0)}秒\n` : "") +
         `GPS: ${nv.pos ? nv.pos.lat.toFixed(5) + "," + nv.pos.lon.toFixed(5) + " 精度" + Math.round(nv.acc) + "m 速度" + ((nv.speed || 0) * 3.6).toFixed(0) + "km/h" : "なし"}\n` +
         `駅座標: ${nv.ev.map(e => e.name + (e.c ? "○" : "×")).join(" ")}\n` +
+        `地点音声: ${(nv.points || []).length}件 armed=${nv.pointArmed ? nv.pointArmed.size : 0} 保留=${(nv.pointPending || []).length} ${nv.pointLog || ""}\n` +
         `最後の発声: ${nv.lastSaid || "-"}`;
     }
   }
