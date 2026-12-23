@@ -1,4 +1,8 @@
-// trainnavi.js v1.14.1
+// trainnavi.js v1.14.2
+// 1.14.2: 表示3点の変更（ユーザー要望・JR車内表示風）。①停車中（始発待ち含む）は次駅表示を空欄にし、
+//        発車検知後（走行判定になってから）次駅を表示。②次駅名の右下に小さく残りキロ程（例 2.8km）を表示
+//        （GPS・シミュレーションは残り距離D、時刻判定は駅間距離×残り時間比の推定。停車中・ブレーキ／
+//        ホーム中は出さない）。③両数表示の「両」を消す（黄色帯・ホーム中の種別エリア・小窓。音声の「n両」はそのまま）。
 // 1.14.1: GPS復帰時に次駅表示が前の駅へ巻き戻る不具合の修正（実機報告：新大阪→大阪うめきた地下で
 //        GPSが切れ、発車後・福島付近で復帰しても次駅が「大阪」のまま。京阪京橋でも同じ）。
 //        原因は、GPSが切れている間は時刻判定で表示だけ進み、区間（seg）が切断前のまま凍結していたこと。
@@ -126,6 +130,7 @@
       #tnOverlay .tn-next { flex:1; background:#fff; color:#000; display:flex; align-items:center; justify-content:center;
         font-weight:bold; font-size:min(15vw,22vh); line-height:1.05; text-align:center; position:relative; padding:0 8px; overflow:hidden; }
       #tnOverlay .tn-next small { position:absolute; left:10px; top:4px; font-size:min(3.6vw,5.5vh); font-weight:normal; color:#555; }
+      #tnOverlay .tn-next .tn-km { position:absolute; right:10px; bottom:4px; font-size:min(3.6vw,5.5vh); font-weight:normal; color:#555; font-variant-numeric:tabular-nums; }
       #tnOverlay .tn-next.fit { font-size:min(10vw,16vh); }
       #tnOverlay .tn-num { width:30%; background:#ffec1a; color:#000; display:flex; flex-direction:column; align-items:center;
         justify-content:space-around; padding:6px 0; }
@@ -186,7 +191,7 @@
       <div class="tn-main">
         <div class="tn-left">
           <div class="tn-type" id="tnType"><span id="tnTypeTxt">普通</span><span class="tn-bound" id="tnBound"></span></div>
-          <div class="tn-next" id="tnNext"><small id="tnNextLbl">次は</small><span id="tnNextTxt"></span></div>
+          <div class="tn-next" id="tnNext"><small id="tnNextLbl">次は</small><span id="tnNextTxt"></span><span class="tn-km" id="tnNextKm"></span></div>
           <div class="tn-led" id="tnLed"><i></i><i></i><i></i><i></i><i></i><i></i></div>
         </div>
         <div class="tn-num">
@@ -302,7 +307,7 @@
     v.textContent = !nv.voiceOn ? "🔇 音声" : waiting ? "音声を準備しています…" : ttsEnabled() ? "🔊 音声（合成）" : "🔊 音声";
   }
   function renderCars() {
-    document.getElementById("tnCars").innerHTML = nv.cars ? `${esc(nv.cars)}<small>両</small>` : `<small>両数<br>タップ</small>`;
+    document.getElementById("tnCars").innerHTML = nv.cars ? esc(nv.cars) : `<small>両数<br>タップ</small>`;
   }
 
   // ---------- 音声（合成音声・女声） ----------
@@ -1062,13 +1067,19 @@
     ov.classList.toggle("flash", (warn || phase === "pfend") && nv.flash);
     const typeEl = document.getElementById("tnTypeTxt");
     if (warn) typeEl.textContent = "停車";
-    else if (pf) typeEl.textContent = nv.cars ? `${nv.cars}両` : "停車";
+    else if (pf) typeEl.textContent = nv.cars ? `${nv.cars}` : "停車";
     else if (phase === "end") typeEl.textContent = "終点";
     else typeEl.textContent = typeTxt;
     document.getElementById("tnBound").textContent = (warn || pf || phase === "end" || !nv.meta.bound) ? "" : `${nv.meta.bound}行き`;
-    document.getElementById("tnNextLbl").textContent = phase === "end" ? "" : "次は";
-    const shown = phase === "end" ? endName : nextName;
+    // 停車中（始発待ち含む）は次駅を空欄にし、発車検知後（走行判定）に出す（1.14.2）
+    const atStop = !loc || loc.kind !== "run";
+    document.getElementById("tnNextLbl").textContent = (phase === "end" || atStop) ? "" : "次は";
+    const shown = phase === "end" ? endName : atStop ? "" : nextName;
     document.getElementById("tnNextTxt").textContent = shown;
+    // 次駅までの残りキロ程を右下に小さく（停車中・ブレーキ／ホーム中は出さない）
+    const remainD = (!atStop && !warn && !pf) ? pointRemainD(loc) : null;
+    const kmTxt = remainD != null && isFinite(remainD) ? `${(Math.max(0, remainD) / 1000).toFixed(1)}km` : "";
+    document.getElementById("tnNextKm").textContent = kmTxt;
     document.getElementById("tnNext").classList.toggle("fit", shown.length > 5);
     document.getElementById("tnLed").classList.toggle("blink", warn || pf);
     setGpsMsg(nv.sim.on ? "🛠 シミュレーション中" : nv.src === "gps" && gpsFresh() ? "📍 GPSで判定中" : (nv.watchId != null ? "GPS待ち（時刻で判定中）" : "時刻で判定中"));
@@ -1094,7 +1105,7 @@
     nv.view = {
       typeTxt: typeEl.textContent, mode: warn ? (nv.flash ? "brakeB" : "brakeA") : pf ? "pf" : "norm",
       bound: document.getElementById("tnBound").textContent, nextLbl: document.getElementById("tnNextLbl").textContent,
-      nextTxt: shown, no: document.getElementById("tnNo").textContent, cars: nv.cars, led: warn || pf
+      nextTxt: shown, nextKm: kmTxt, no: document.getElementById("tnNo").textContent, cars: nv.cars, led: warn || pf
     };
     if (nv.pipOn) drawPip();
     const info = document.getElementById("dbgInfo");
@@ -1129,13 +1140,13 @@
       g.fillStyle = "#fff"; g.fillRect(0, ph, pw, ph);
       g.fillStyle = "#000"; fit(v.nextTxt, 100, pw - 30, true); g.fillText(v.nextTxt, pw / 2, ph + ph / 2 + 6);
       if (v.nextLbl) { g.font = font(20); g.fillStyle = "#555"; g.textAlign = "left"; g.fillText(v.nextLbl, 12, ph + 22); g.textAlign = "center"; }
+      if (v.nextKm) { g.font = font(20); g.fillStyle = "#555"; g.textAlign = "right"; g.fillText(v.nextKm, pw - 12, H - 18); g.textAlign = "center"; }
     }
     // 右：黄色（列車番号・両数）
     g.fillStyle = "#ffec1a"; g.fillRect(pw, 0, W - pw, H);
     g.fillStyle = "#000"; g.font = font(30); g.fillText(v.no || "", pw + (W - pw) / 2, 44);
     const c = v.cars ? v.cars : "";
-    g.font = font(c.length > 1 ? 120 : 170, true); g.fillText(c, pw + (W - pw) / 2 - (c ? 14 : 0), H / 2 + 20);
-    if (c) { g.font = font(40, true); g.fillText("両", pw + (W - pw) / 2 + (c.length > 1 ? 74 : 56), H / 2 + 62); }
+    g.font = font(c.length > 1 ? 120 : 170, true); g.fillText(c, pw + (W - pw) / 2, H / 2 + 20);
     // LED
     if (v.led) { for (let i = 0; i < 6; i++) { g.fillStyle = ((i + (nv.flash ? 1 : 0)) % 2) ? "#e60012" : "#5a2a2a"; g.fillRect(40 + i * 60, H - 14, 44, 8); } }
   }
