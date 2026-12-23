@@ -1,4 +1,9 @@
-// trainnavi.js v1.14.4
+// trainnavi.js v1.14.5
+// 1.14.5: 地点音声の Google ドライブ共有リンク（/file/d/…/view）を直リンクに変換して取得する修正。
+//        view リンクは HTML が返り CORS でも弾かれるため、音声ファイルが無音になっていた
+//        （実機報告：京阪快速急行 D1902H・京橋→守口市、text 空・Drive view リンク）。
+//        drive.usercontent.google.com/download?id=…&export=download&confirm=t に寄せると
+//        audio/mpeg + Access-Control-Allow-Origin:* で取れる（確認済み）。
 // 1.14.4: 次駅右下の残りキロ程を m 単位・単位なしの整数表示に変更（ユーザー要望。例 2.8km → 2800）。
 //        小窓（PiP）も同じ文字列を使うため同時に変わる。距離計算はそのまま。
 // 1.14.3: 地点トリガー音声に種別・行先の条件オプションを追加（ユーザー要望）。ポイントに types / bounds
@@ -1001,8 +1006,17 @@
       ttsPump(); // 読み上げ文の先行生成
     } catch (e) { /* 取れなければ地点音声なしで通常運転 */ }
   }
+  // Google ドライブの共有リンクは閲覧ページ（HTML）が返って音声として読めないため、
+  // ファイルIDを取り出して直リンクに変換する（1.14.5）。それ以外のURLはそのまま。
+  function pointAudioUrl(url) {
+    const s = String(url || "").trim();
+    const m = s.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*\bid=)([\w-]+)/)
+      || s.match(/drive\.usercontent\.google\.com\/download\?[^#]*\bid=([\w-]+)/);
+    return m ? `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t` : s;
+  }
   // 既存音声ファイルの先読み（Cache Storage にも入れる。キーは文のキャッシュと衝突しない形）
-  function preloadPointAudio(url) {
+  function preloadPointAudio(rawUrl) {
+    const url = pointAudioUrl(rawUrl);
     if (nv.pointAudio.has(url)) return nv.pointAudio.get(url);
     const job = (async () => {
       let ab = await ttsCacheGet("file:" + url);
@@ -1331,5 +1345,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl };
 })();

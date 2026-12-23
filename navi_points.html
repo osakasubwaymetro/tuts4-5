@@ -4,7 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.1.0 -->
+<!-- version: 1.1.1 -->
+<!-- 1.1.1: Google ドライブ共有リンク（/file/d/…/view）を直リンクに変換して保存する
+     （view リンクのままだと閲覧ページの HTML が返って音声として読めず無音になるため。
+     再生側 trainnavi.js 1.14.5 でも変換するので、既存登録はそのままでも鳴る）。 -->
 <!-- 1.1.0: 種別・行先の条件オプションを追加。空欄なら条件なし（全列車で再生）。
      複数は「、」区切り。条件がある時は、当てはまる列車の時だけ再生される。 -->
 <!-- 1.0.0: 新規作成。Train Navi の地点トリガー音声を運営がマップで登録するページ。
@@ -214,7 +217,14 @@ $("btnClearForm").onclick = clearForm;
 $("btnAdd").onclick = async () => {
   const company = $("fCompany").value.trim(), route = $("fRoute").value.trim();
   const fromStation = $("fFrom").value.trim(), toStation = $("fTo").value.trim();
-  const text = $("fText").value.trim(), audioUrl = $("fAudio").value.trim();
+  const text = $("fText").value.trim();
+  // Google ドライブ共有リンクは閲覧ページ（HTML）が返って音声として読めないため直リンクに変換（1.1.1）
+  const audioUrl = (() => {
+    const s = $("fAudio").value.trim();
+    const m = s.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*\bid=)([\w-]+)/)
+      || s.match(/drive\.usercontent\.google\.com\/download\?[^#]*\bid=([\w-]+)/);
+    return m ? `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t` : s;
+  })();
   const parseCond = v => [...new Set(v.split(/[,、/／]/).map(s => s.trim()).filter(Boolean))];
   const types = parseCond($("fTypes").value), bounds = parseCond($("fBounds").value);
   const msg = t => { $("formMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
