@@ -1,4 +1,10 @@
-// trainnavi.js v1.14.6
+// trainnavi.js v1.14.7
+// 1.14.7: Train Navi 起動中に登録した地点音声を即座に反映する（ユーザー要望）。
+//        ポイントを15秒ごとに再読込し、タブへ戻った時とデバッグパネルの「地点音声を再読込」
+//        ボタンでも即座に読み直す。再読込では armed／保留／発火済み（spoken）を保持するので
+//        二重発火せず、取得失敗時は前のポイントのまま運転を続ける。新規ポイントの音声は
+//        再読込時に先読みし、現在区間で地点を少し過ぎた直後（1500m以内）に見つかった
+//        新規ポイントも保留に入れて鳴らす（開始時点で既に過ぎていた既存ポイントは従来どおり鳴らさない）。
 // 1.14.6: 地点音声が鳴らない不具合の再修正（実機報告：D1902H 京橋→守口市、1.14.5 でも無音）。
 //        地点が京橋の約228m先（remainM 5025 / 駅間5221m）で発車アナウンスとほぼ同時のため、
 //        保留中に発車アナウンスが鳴っている間に「地点を300m過ぎたら破棄」に掛かっていた
@@ -128,7 +134,7 @@
   const TTS_KEY = "tuts4_navi_ttsurl";
   const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
   const POINTS_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-points.json"; // 地点トリガー音声（運営登録）
-  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false };
+  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "" };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -302,6 +308,7 @@
       <div class="row"><span id="dbgSegLbl"></span></div>
       <div class="row"><span>次の駅まで</span><input type="range" id="dbgD" min="0" max="1500" step="5" value="1500"><span id="dbgDv">1500m</span></div>
       <div class="row"><span>速度</span><input type="range" id="dbgV" min="0" max="130" step="5" value="72"><span id="dbgVv">72km/h</span></div>
+      <div class="row"><button id="dbgReloadPoints">🔄 地点音声を再読込</button><span>登録したての地点をすぐ反映（15秒ごとに自動でも再読込）</span></div>
       <div class="row info" id="dbgInfo"></div>`;
     d.appendChild(dbg);
     document.getElementById("tnDbgBtn").onclick = () => dbg.classList.toggle("show");
@@ -312,6 +319,10 @@
     dbg.querySelectorAll(".mu").forEach(b => b.onclick = () => { nv.sim.mult = Number(b.dataset.m); simUi(); });
     document.getElementById("dbgD").oninput = e => { if (!nv.sim.on) simSetOn(true); nv.sim.run = false; nv.sim.mode = "run"; nv.sim.D = Number(e.target.value); nv.sim.v = nv.sim.kmh / 3.6; nv.sim.t = nv.sim.D > nv.sim.L - 400 ? 5 : 60; simUi(); tick(); };
     document.getElementById("dbgV").oninput = e => { nv.sim.kmh = Number(e.target.value); nv.sim.v = nv.sim.kmh / 3.6; simUi(); tick(); };
+    document.getElementById("dbgReloadPoints").onclick = () => { loadPoints(nv.token, true); };
+    document.addEventListener("visibilitychange", () => { // 登録画面のタブから戻ったら即座に読み直す（1.14.7）
+      if (!document.hidden && nv.stops) loadPoints(nv.token);
+    });
     document.getElementById("tnCars").onclick = () => {
       const v = prompt("編成両数を入力（数字のみ。空欄で未設定）", nv.cars || "");
       if (v === null) return;
@@ -1002,18 +1013,41 @@
     }
     return true;
   }
-  async function loadPoints(token) {
-    nv.points = []; nv.pointArmed = new Set(); nv.pointPending = [];
+  // ポイントの読み込み・再読込（1.14.7）。起動中は15秒ごと＋タブ復帰時＋手動ボタンで読み直し、
+  // 登録したての地点音声を即座に反映する。再読込では armed／保留／発火済み（spoken）を保持して
+  // 二重発火を防ぎ、取得失敗時は前のポイントのまま運転を続ける。
+  async function loadPoints(token, manual) {
+    if (nv.pointLoading) return;
+    nv.pointLoading = true;
     try {
       const r = await fetch(POINTS_URL, { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok) { if (manual) nv.pointLog = "再読込失敗 HTTP " + r.status; return; }
       const d = await r.json();
       if (nv.token !== token || !nv.stops) return;
-      nv.points = (Array.isArray(d.points) ? d.points : [])
+      const next = (Array.isArray(d.points) ? d.points : [])
         .filter(p => p && p.enabled !== false && (p.text || p.audioUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
-      nv.points.forEach(p => { if (p.audioUrl) preloadPointAudio(p.audioUrl); });
+      const sig = JSON.stringify(next);
+      const changed = sig !== nv.pointSig;
+      // 初回読み込み後に初めて現れたポイントは「新規」として扱う（通過直後でも鳴らせるように）
+      const fresh = nv.pointsLoaded ? next.filter(p => !nv.pointSeen.has(String(p.id))) : [];
+      next.forEach(p => nv.pointSeen.add(String(p.id)));
+      fresh.forEach(p => nv.pointFresh.add("point:" + p.id + ":" + pointSegIndex(p)));
+      nv.points = next;
+      nv.pointSig = sig;
+      nv.pointsLoaded = true;
+      // 保留分は新しい登録内容（音声・地点）に差し替え、消えたポイントの保留は捨てる
+      nv.pointPending = nv.pointPending.flatMap(x => {
+        const p = next.find(q => String(q.id) === String(x.p.id));
+        if (!p) return [];
+        const thr = (typeof p.remainM === "number" && isFinite(p.remainM)) ? pointThreshold(p.remainM, getCarPos()) : x.thr;
+        return [{ key: x.key, k: x.k, p, thr }];
+      });
+      if (changed || manual) nv.pointLog = `再読込 ${next.length}件` + (fresh.length ? `（新規${fresh.length}件）` : "");
+      next.forEach(p => { if (p.audioUrl) preloadPointAudio(p.audioUrl); }); // 新規音声も先読み
       ttsPump(); // 読み上げ文の先行生成
-    } catch (e) { /* 取れなければ地点音声なしで通常運転 */ }
+      tick(); // 新規ポイントが現在区間なら、すぐ判定に回す
+    } catch (e) { if (manual) nv.pointLog = "再読込失敗: " + (e && e.message); /* 取れなければ前のポイントで通常運転 */ }
+    finally { nv.pointLoading = false; }
   }
   // Google ドライブの共有リンクは閲覧ページ（HTML）が返って音声として読めないため、
   // ファイルIDを取り出して直リンクに変換する（1.14.5）。それ以外のURLはそのまま。
@@ -1092,11 +1126,13 @@
         else continue;
       }
       const thr = pointThreshold(remainM, getCarPos());
-      if (D > thr + 20) { nv.pointArmed.add(key); continue; }
+      if (D > thr + 20) { nv.pointArmed.add(key); nv.pointFresh.delete(key); continue; }
       if (D <= thr) {
-        // 地点より手前で見ていた（armed）時だけ鳴らす。開始時点で既に過ぎていたら鳴らさない
-        if (nv.pointArmed.has(key)) { nv.pointPending.push({ key, k, p, thr }); nv.pointLog = `保留 D=${Math.round(D)} thr=${Math.round(thr)}`; }
+        // 地点より手前で見ていた（armed）時だけ鳴らす。開始時点で既に過ぎていたら鳴らさない。
+        // ただし起動中の再読込で初めて現れた新規ポイントは、通過直後（1500m以内）でも鳴らす（1.14.7）
+        if (nv.pointArmed.has(key) || (nv.pointFresh.has(key) && D >= thr - 1500)) { nv.pointPending.push({ key, k, p, thr }); nv.pointLog = `保留 D=${Math.round(D)} thr=${Math.round(thr)}`; }
         else nv.spoken.add(key);
+        nv.pointFresh.delete(key);
       }
     }
     // 保留分の再生（既存フェーズが最優先。地点音声は割り込みで既存を止めない）
@@ -1346,7 +1382,10 @@
     nv.cars = entry.cars ? String(entry.cars) : (lsGet(CAR_KEY, "") || (window.__cars||""));
     document.getElementById("tnNo").textContent = entry.trainNumber || (entry.unban ? `運番${entry.unban}` : "");
     renderBtns(); renderCars();
+    nv.points = []; nv.pointArmed = new Set(); nv.pointPending = []; nv.pointSeen = new Set(); nv.pointFresh = new Set(); nv.pointsLoaded = false; nv.pointSig = ""; nv.pointLog = "";
     startGps(); loadCoords(nv.token); loadPoints(nv.token);
+    clearInterval(nv.pointTimer);
+    nv.pointTimer = setInterval(() => { if (nv.stops) loadPoints(nv.token); }, 15000); // 起動中の新規登録を即反映（1.14.7）
     nv.pipErr = ""; preparePip();
     clearInterval(nv.flashTimer); nv.flashTimer = setInterval(() => { nv.flash = !nv.flash; const o = document.getElementById("tnOverlay"); if (o) o.classList.toggle("flash", nv.flash && (o.classList.contains("brake") || o.classList.contains("platform"))); if (nv.pipOn) { if (nv.view && nv.view.mode.startsWith("brake")) nv.view.mode = nv.flash ? "brakeB" : "brakeA"; drawPip(); } }, 500);
     document.getElementById("tnOverlay").classList.add("show");
@@ -1358,6 +1397,7 @@
   }
   function closeNavi() {
     clearInterval(nv.timer); nv.timer = null;
+    clearInterval(nv.pointTimer); nv.pointTimer = null;
     cancelSpeech(); ttsStop();
     nv.setup = false; nv.preloadAbort = true;
     const stEl = document.getElementById("tnStart"); if (stEl) stEl.classList.remove("show");
