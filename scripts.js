@@ -1,4 +1,11 @@
-// version: 1.63.5
+// version: 1.63.6
+// 1.63.6: 「過去の乗車記録から選ぶ」のダイヤ候補で、同じ分に出る別々の列車まで併結として
+//         まとめてしまい、連結編成数が水増しされる不具合を修正（例：京都14:30発は
+//         新快速3473M・新快速3468M・特急はるか1035Mが同じ分に出るため、3473Mを選ぶと
+//         連結編成数が6になっていた）。mergeCoupledDiagram の併結まとめを「同じ時刻」から
+//         「同じ時刻＋同じ列車番号」に変更（列車番号が無い候補だけ従来どおり時刻＋種別）。
+//         あわせて dedupe のキーから種別を外し、運番・列車番号・行先が同じで種別の表記だけ
+//         違う重複（特急はるか／はるか）も1件にした。列車番号が違う分割併結は別候補になる。
 // 1.63.5: 車番投稿済みの候補を選んだ時の自動入力を連結（併結）候補にも対応。
 //         従来は併結候補だと autofillFormationFromToday を呼ばず車番が入らなかった。
 //         現在の乗車位置（前から何個目）に対応する編成位置の投稿・乗車記録を探して入れ、
@@ -2276,8 +2283,8 @@ async function loadAndShowHistoryPopup(routeVal, boardingStation, dirVal) {
   await buildAndRender(fresh);
 }
 
-// 同じ駅を同じ時刻（分）に同じ方向へ出るダイヤの候補のうち、種別・行先が違うものを「併結」として1件にまとめる。
-// （運番の違うシート同士でも、1つのセルの「/」区切りでも同じ。種別・行先が全く同じでも、同じ時刻なら併結にする。行先が空のものだけ別々のまま残す）
+// 同じ駅を同じ時刻（分）に出るダイヤの候補のうち、同じ列車番号のものを「併結」として1件にまとめる（1.63.6）。
+// （運番の違うシート同士でも、1つのセルの「/」区切りでも同じ。行先が空のものだけ別々のまま残す）
 // 併結の順番は、ダイヤ一覧・シートに出てくる順
 function mergeCoupledDiagram(list, noMerge) {
   // 相互直通で他路線・他会社ファイルに同じ運用・同じ中身が重複している分は1件にする（1.63.4）。
@@ -2285,17 +2292,21 @@ function mergeCoupledDiagram(list, noMerge) {
   // 運番・列車番号のどちらも無い候補は同一判定ができないので dedupe しない（本物の併結を消さないため）
   const seenDup = new Set();
   list = list.filter(c => {
-    if (!c.unban && !c.trainNumber) return true;
-    const k = [formatHM(c.time), c.unban || "", c.trainNumber || "", c.type || "", c.bound || ""].join("|");
+    if (!c.unban) return true; // 運番が無い候補は同一判定ができないので dedupe しない（本物の併結を消さないため）
+    // 種別はキーに入れない（同じ運用・同じ列車でも「特急はるか／はるか」のように表記だけ違う重複があるため。1.63.6）
+    const k = [formatHM(c.time), c.unban || "", c.trainNumber || "", c.bound || ""].join("|");
     if (seenDup.has(k)) return false;
     seenDup.add(k);
     return true;
   });
   // 路線マスタの「貫通」がTRUEの路線（複々線で、同じ分に出る別々の列車が並ぶ等）は、同じ時刻でも併結とみなさず、そのまま別々の候補にする（1.61.0）
   if (noMerge) return list.slice();
-  const groups = new Map(); // HH:MM → [候補]
+  // 併結とみなすのは「同じ時刻＋同じ列車番号」の候補だけ（1.63.6）。同じ分に出る別々の列車
+  // （例：京都14:30発の新快速3473M・新快速3468M・特急はるか1035M）までまとめると、
+  // 連結編成数がその本数ぶん水増しされてしまう。列車番号が無い候補は時刻＋種別でまとめる。
+  const groups = new Map(); // 時刻＋列車番号（無ければ時刻＋種別） → [候補]
   list.forEach(c => {
-    const k = formatHM(c.time);
+    const k = c.trainNumber ? formatHM(c.time) + "|n|" + c.trainNumber : formatHM(c.time) + "|t|" + (c.type || "");
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(c);
   });
