@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="ja">
-<!-- version: 1.8.0 -->
+<!-- version: 1.9.0 -->
+<!-- 1.9.0: 運営設定セクションに「カスタム音声再生位置の設定」（navi_points.html、
+           Train Navi地点音声の登録画面）へのリンクを追加 -->
 <!-- 1.5.0: 「全キャッシュを今すぐ更新」ボタンを追加。ダイヤキャッシュだけでなく、
            乗車履歴・マスタデータ・祝日・時刻表全乗車データ・show/乗換えキャッシュ
            （ユーザー別）もまとめて消せるようにした。ショートカット・投稿中の下書き・
@@ -365,6 +367,12 @@
       <input type="checkbox" id="max10ModeToggle" onchange="localStorage.setItem('tuts4_max10_mode', this.checked ? 'TRUE' : '')">
       <span>候補一覧を「5分前〜1時間後」の窓を無視して、近い順に最大10件表示するモード</span>
     </label>
+    <p style="margin:14px 0 6px;">
+      <a href="navi_points.html" class="btn-secondary" style="display:inline-block; text-decoration:none;">📍 カスタム音声再生位置の設定 ›</a>
+    </p>
+    <p class="small" style="color:#999;">
+      Train Naviの地点音声（カスタム音声）を再生する位置を、地図上で登録・編集する画面です。
+    </p>
   </div>
 </main>
 
