@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
-<!-- version: 1.2.0 -->
+<!-- version: 1.3.0 -->
+<!-- 1.3.0: 現在時刻の位置に縦の赤線（＋上部に時刻ラベル）を引く。表示中のダイヤが今日の分で、現在時刻が図の範囲内の時だけ表示し、1分ごとに描き直して追従する。深夜3時前は前日の運用日として24時台で扱う。 -->
 <!-- 1.2.0: 追い越し交点の補正（NAVITIME方式）を追加。時刻表には停車駅の時刻しか無く、停車駅どうしを直線で結ぶと、停車中の列車を追い越すスジの交点が駅の間にズレるため、
      停車時間の長い駅（初期2分以上）を追い越し候補として、追い越す側のスジにその駅の通過時刻（補正点）を足し、交点を駅に合わせる。
      「追い越し補正」のチェックで 従来の直線 と切り替えられる。値の調整や詳細は pass_estimate.js 1.0.0（新規）の先頭コメント。 -->
@@ -137,6 +138,20 @@
       g += line(T, pts, 3.2, 1);
       const q = pts[0]; g += `<text x="${(q[0] + 3).toFixed(1)}" y="${(q[1] + (pts[1][1] >= q[1] ? 12 : -4)).toFixed(1)}" font-size="11" font-weight="bold" fill="${esc(T.color)}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(T.num)}${T.couple ? "(" + esc(T.couple.join("+")) + ")" : ""}</text>`;
     });
+    // 現在時刻の赤線（今日のダイヤを表示中で、現在時刻が図の範囲内の時だけ）
+    {
+      const now = new Date();
+      const op = new Date(now); if (op.getHours() < 3) op.setDate(op.getDate() - 1);
+      const sameDay = data.evalDate && op.getFullYear() === data.evalDate.getFullYear() && op.getMonth() === data.evalDate.getMonth() && op.getDate() === data.evalDate.getDate();
+      let t = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+      if (now.getHours() < 3) t += 86400;
+      if (sameDay && t >= h0 * 3600 && t <= h1 * 3600) {
+        const x = X(t).toFixed(1);
+        const hh = String(now.getHours()).padStart(2, "0"), mm = String(now.getMinutes()).padStart(2, "0");
+        g += `<line x1="${x}" y1="${TOP - 6}" x2="${x}" y2="${H - BOT + 4}" stroke="#e60012" stroke-width="2"/>`;
+        g += `<text x="${x}" y="14" font-size="11" font-weight="bold" text-anchor="middle" fill="#e60012" stroke="#fff" stroke-width="3" paint-order="stroke">${hh}:${mm}</text>`;
+      }
+    }
     document.getElementById("dgScroll").innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
     document.getElementById("dgLabels").style.height = H + "px";
     document.getElementById("dgLabels").innerHTML = data.stations.map((nm, i) => `<div style="top:${Y(i)}px">${esc(nm)}</div>`).join("");
@@ -195,6 +210,7 @@
   document.getElementById("dgPe").checked = usePe;
   document.getElementById("dgPe").onchange = e => { usePe = e.target.checked; try { localStorage.setItem("dg_pe", usePe ? "1" : "0"); } catch (x) { /* ignore */ } render(); };
   document.getElementById("dgDir").onchange = e => { dir = e.target.value; render(); };
+  setInterval(() => { if (cur) render(); }, 60000); // 現在時刻の赤線を1分ごとに追従させる
   (async () => {
     ctl = await DiaView.mountControls(document.getElementById("dgCtl"), run);
     if (ctl.empty) { const st = document.getElementById("dgStatus"); st.className = "dv-status err"; st.textContent = "路線の一覧を取得できませんでした"; return; }
