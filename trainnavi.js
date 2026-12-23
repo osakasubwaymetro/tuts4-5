@@ -1,4 +1,9 @@
-// trainnavi.js v1.14.2
+// trainnavi.js v1.14.3
+// 1.14.3: 地点トリガー音声に種別・行先の条件オプションを追加（ユーザー要望）。ポイントに types / bounds
+//        （配列、任意）がある時は、現在の列車の種別・行先（区間の停車行＋列車メタ）が条件のどれかに
+//        当てはまる時だけ再生する。条件なし（空・未設定）は従来どおり全列車で再生。表記ゆれ対策として
+//        種別は先頭の「特急」を落として部分一致（例「特急はるか」⇔「はるか」、「快速」で区間快速も含む）、
+//        行先は末尾の「行き/行/駅」を落として一致判定する。
 // 1.14.2: 表示3点の変更（ユーザー要望・JR車内表示風）。①停車中（始発待ち含む）は次駅表示を空欄にし、
 //        発車検知後（走行判定になってから）次駅を表示。②次駅名の右下に小さく残りキロ程（例 2.8km）を表示
 //        （GPS・シミュレーションは残り距離D、時刻判定は駅間距離×残り時間比の推定。停車中・ブレーキ／
@@ -930,7 +935,8 @@
   }
 
   // ---------- 地点トリガー音声（1.14.0） ----------
-  // ポイント: {id, company, route, fromStation, toStation, lat, lon, remainM, text, audioUrl, enabled}
+  // ポイント: {id, company, route, fromStation, toStation, lat, lon, remainM, text, audioUrl, enabled,
+  //            types?, bounds?}  types/bounds は種別・行先の条件（配列。空・未設定なら条件なし）
   // 方向は fromStation -> toStation。remainM は地点から次駅までの距離（m、登録時に計算）。
   const pointThreshold = (remainM, carPos) => remainM - (Math.max(1, carPos) - 1) * CAR_LEN; // 自分の号車が地点を通過する残り距離
   function pointSegIndex(p) { // この列車でポイントの区間が何番目の区間か（無ければ -1）
@@ -949,6 +955,37 @@
     }
     return true;
   }
+  // 種別・行先の条件（1.14.3）。条件が空なら常にOK。列車側の値は区間の停車行と列車メタの両方を見る
+  // （種別変更・行先変更のある列車でも、その区間の表記で判定できるように）。
+  const condList = v => (Array.isArray(v) ? v : String(v || "").split(/[,、/／]/))
+    .map(s => String(s || "").trim()).filter(Boolean);
+  const normType = s => String(s || "").trim().replace(/^特急/, "");
+  const normBound = s => String(s || "").trim().replace(/(行き|行|駅)$/, "");
+  function pointCondOk(p, k) {
+    const stop = (nv.ev && nv.ev[k] && nv.stops) ? nv.stops[nv.ev[k].i] : null;
+    const splitVals = v => condList(v);
+    const trainTypes = [...splitVals(stop && stop.type), ...splitVals(nv.meta && nv.meta.type),
+      ...condList(nv.meta && nv.meta.types)];
+    const lastName = nv.ev && nv.ev.length ? nv.ev[nv.ev.length - 1].name : "";
+    const trainBounds = [...splitVals(stop && stop.bound), ...splitVals(nv.meta && nv.meta.bound),
+      ...condList(nv.meta && nv.meta.bounds), ...(lastName ? [lastName] : [])];
+    const types = condList(p.types);
+    if (types.length) {
+      const vals = trainTypes.length ? trainTypes : ["普通"]; // 種別が空の列車は普通扱い（表示と同じ）
+      const ok = types.some(c => vals.some(v => {
+        if (c.trim() === "特急") return v.trim().startsWith("特急"); // 「特急」単独は特急○○表記の列車だけ
+        const a = normType(c), b = normType(v);
+        return a && b && (a === b || a.includes(b) || b.includes(a));
+      }));
+      if (!ok) return false;
+    }
+    const bounds = condList(p.bounds);
+    if (bounds.length) {
+      const ok = bounds.some(c => trainBounds.some(v => normBound(c) && normBound(c) === normBound(v)));
+      if (!ok) return false;
+    }
+    return true;
+  }
   async function loadPoints(token) {
     nv.points = []; nv.pointArmed = new Set(); nv.pointPending = [];
     try {
@@ -957,7 +994,7 @@
       const d = await r.json();
       if (nv.token !== token || !nv.stops) return;
       nv.points = (Array.isArray(d.points) ? d.points : [])
-        .filter(p => p && p.enabled !== false && (p.text || p.audioUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0);
+        .filter(p => p && p.enabled !== false && (p.text || p.audioUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
       nv.points.forEach(p => { if (p.audioUrl) preloadPointAudio(p.audioUrl); });
       ttsPump(); // 読み上げ文の先行生成
     } catch (e) { /* 取れなければ地点音声なしで通常運転 */ }
@@ -1014,7 +1051,7 @@
     // 区間が変わったら、前の区間の保留は捨てる
     nv.pointPending = nv.pointPending.filter(x => x.k === k);
     for (const p of nv.points) {
-      if (pointSegIndex(p) !== k) continue;
+      if (pointSegIndex(p) !== k || !pointCondOk(p, k)) continue;
       const key = "point:" + p.id + ":" + k;
       if (nv.spoken.has(key) || nv.pointPending.some(x => x.key === key)) continue;
       let remainM = (typeof p.remainM === "number" && isFinite(p.remainM)) ? p.remainM : null;
@@ -1263,7 +1300,7 @@
     ensureDom();
     nv.stops = entry.stops;
     nv.ev = buildEvents(entry.stops);
-    nv.meta = { type: entry.type || "", bound: entry.bound || "", company: entry.company || "", route: entry.route || "" };
+    nv.meta = { type: entry.type || "", bound: entry.bound || "", types: entry.types || [], bounds: entry.bounds || [], company: entry.company || "", route: entry.route || "" };
     nv.spoken = new Set(); nv.lastPhase = ""; nv.seg = null; nv.lastMid = 0; nv.midK = -1; nv.speaking = false; nv.coordsResolvedWithPos = false; nv.gpsWasFresh = false; nv.token++;
     nv.setup = true; nv.ttsOff = false; nv.preloadAbort = false;
     nv.voiceOn = lsGet(VOICE_KEY, "1") !== "0";
@@ -1292,5 +1329,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints };
 })();

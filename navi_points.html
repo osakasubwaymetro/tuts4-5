@@ -4,7 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.0.0 -->
+<!-- version: 1.1.0 -->
+<!-- 1.1.0: 種別・行先の条件オプションを追加。空欄なら条件なし（全列車で再生）。
+     複数は「、」区切り。条件がある時は、当てはまる列車の時だけ再生される。 -->
 <!-- 1.0.0: 新規作成。Train Navi の地点トリガー音声を運営がマップで登録するページ。
      保存は Worker の POST /api/navi-points（全体置き換え）、読み込みは GET /navi-points.json。
      方向は「手前駅 → 次駅」の順で表す。登録時に次駅までの残り距離（remainM）を計算して保存する。 -->
@@ -55,6 +57,11 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px
     <div><label>手前駅（この駅を出たあと）</label><input id="fFrom" autocomplete="off" placeholder="例: 天王寺" style="width:100%"></div>
     <div><label>次駅（この駅の手前で鳴る）</label><input id="fTo" autocomplete="off" placeholder="例: 阿倍野" style="width:100%"></div>
   </div>
+  <div class="row">
+    <div><label>種別条件（任意。空欄なら全種別で再生。複数は「、」区切り。例: 快速、準急）</label><input id="fTypes" autocomplete="off" placeholder="例: はるか、くろしお" style="width:100%"></div>
+    <div><label>行先条件（任意。空欄なら全行先で再生。複数は「、」区切り。例: 奈良、加茂）</label><input id="fBounds" autocomplete="off" placeholder="例: 関西空港" style="width:100%"></div>
+  </div>
+  <div class="mut">種別・行先はダイヤデータの表記で判定します（「特急はるか」と書いても「はるか」に当たります。種別は部分一致なので「快速」で区間快速・新快速も含みます）。</div>
   <div class="row">
     <div style="flex:2 1 260px"><label>読み上げ文（合成音声で読む文。既存ファイルだけの時は空でも可）</label><input id="fText" autocomplete="off" placeholder="例: まもなく、○○です" style="width:100%"></div>
   </div>
@@ -154,11 +161,12 @@ function renderMarkers() {
 /* ---------- 一覧 ---------- */
 function renderList() {
   $("listCount").textContent = `(${points.length}件)`;
-  $("tbl").innerHTML = "<tr><th>会社</th><th>路線</th><th>区間（方向）</th><th>次駅まで</th><th>読み上げ文 / 音声ファイル</th><th>状態</th><th></th></tr>" +
+  $("tbl").innerHTML = "<tr><th>会社</th><th>路線</th><th>区間（方向）</th><th>次駅まで</th><th>条件（種別 / 行先）</th><th>読み上げ文 / 音声ファイル</th><th>状態</th><th></th></tr>" +
     points.map(p => `<tr>
       <td>${esc(p.company)}</td><td>${esc(p.route)}</td>
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
+      <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
       <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}</td>
       <td style="white-space:nowrap"><button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
@@ -184,6 +192,8 @@ function editPoint(id) {
   $("fRoute").value = p.route || "";
   $("fFrom").value = p.fromStation || "";
   $("fTo").value = p.toStation || "";
+  $("fTypes").value = [].concat(p.types || []).join("、");
+  $("fBounds").value = [].concat(p.bounds || []).join("、");
   $("fText").value = p.text || "";
   $("fAudio").value = p.audioUrl || "";
   $("fEnabled").checked = p.enabled !== false;
@@ -194,7 +204,7 @@ function editPoint(id) {
 }
 function clearForm() {
   editingId = null;
-  ["fCompany", "fRoute", "fFrom", "fTo", "fText", "fAudio"].forEach(id => $(id).value = "");
+  ["fCompany", "fRoute", "fFrom", "fTo", "fTypes", "fBounds", "fText", "fAudio"].forEach(id => $(id).value = "");
   $("fEnabled").checked = true;
   $("btnAdd").textContent = "この内容で一覧に追加";
   $("formMsg").textContent = "";
@@ -205,6 +215,8 @@ $("btnAdd").onclick = async () => {
   const company = $("fCompany").value.trim(), route = $("fRoute").value.trim();
   const fromStation = $("fFrom").value.trim(), toStation = $("fTo").value.trim();
   const text = $("fText").value.trim(), audioUrl = $("fAudio").value.trim();
+  const parseCond = v => [...new Set(v.split(/[,、/／]/).map(s => s.trim()).filter(Boolean))];
+  const types = parseCond($("fTypes").value), bounds = parseCond($("fBounds").value);
   const msg = t => { $("formMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
   if (!pin) return msg("先にマップで地点を打ってください");
   if (!route || !fromStation || !toStation) return msg("路線・手前駅・次駅を入れてください");
@@ -227,6 +239,7 @@ $("btnAdd").onclick = async () => {
     company, route, fromStation, toStation,
     lat: Math.round(pin.lat * 1e6) / 1e6, lon: Math.round(pin.lon * 1e6) / 1e6,
     remainM, text, audioUrl, enabled: $("fEnabled").checked,
+    ...(types.length ? { types } : {}), ...(bounds.length ? { bounds } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
