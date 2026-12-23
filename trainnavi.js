@@ -1,4 +1,9 @@
-// trainnavi.js v1.14.0
+// trainnavi.js v1.14.1
+// 1.14.1: GPS復帰時に次駅表示が前の駅へ巻き戻る不具合の修正（実機報告：新大阪→大阪うめきた地下で
+//        GPSが切れ、発車後・福島付近で復帰しても次駅が「大阪」のまま。京阪京橋でも同じ）。
+//        原因は、GPSが切れている間は時刻判定で表示だけ進み、区間（seg）が切断前のまま凍結していたこと。
+//        復帰した最初の判定で、現在位置を候補区間（切断前の区間〜時刻判定の次の区間）に射影して
+//        区間を再判定し、seg を合わせる。走行中は発車アナウンスを言い直さないよう速度基準を現在速度に置く。
 // 1.14.0: 地点トリガー音声を追加（ユーザー要望）。運営が navi_points.html のマップで打ったポイント
 //        （会社・路線・手前駅→次駅の方向・地点・次駅までの残り距離 remainM）を Worker の
 //        GET /navi-points.json から読み、現在区間が一致する時に、残り距離 D が
@@ -99,7 +104,7 @@
   const TTS_KEY = "tuts4_navi_ttsurl";
   const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
   const POINTS_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-points.json"; // 地点トリガー音声（運営登録）
-  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map() };
+  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -796,6 +801,53 @@
     return null;
   }
 
+  // 現在位置を区間 a→b に射影する。along: a から進んだ距離(m)、perp: 線分までの距離(m)、len: 駅間距離(m)
+  function segProjection(pos, a, b) {
+    const kx = 111320 * Math.cos(a.lat * Math.PI / 180), ky = 110540;
+    const px = (pos.lon - a.lon) * kx, py = (pos.lat - a.lat) * ky;
+    const bx = (b.lon - a.lon) * kx, by = (b.lat - a.lat) * ky;
+    const L2 = bx * bx + by * by;
+    if (!L2) return null;
+    const t = (px * bx + py * by) / L2;
+    const tc = Math.max(0, Math.min(1, t));
+    return { along: t * Math.sqrt(L2), perp: Math.hypot(px - bx * tc, py - by * tc), len: Math.sqrt(L2) };
+  }
+  // GPS復帰時の区間の再判定。切れている間に駅を通過していると seg が古いまま残るため、
+  // 現在位置が整合する区間（切断前の区間〜時刻判定の次の区間）を探して seg を合わせる。
+  // 整合する区間が見つかれば true。無ければ false（次の測位で再試行する）。
+  function resyncSeg(tl) {
+    const ev = nv.ev, seg = nv.seg;
+    if (!seg || !nv.pos) return false;
+    const v = nv.speed || 0;
+    const kMax = Math.min(ev.length - 2, Math.max(seg.k, tl && tl.k != null ? tl.k + 1 : seg.k + 2));
+    let best = null;
+    for (let k = seg.k; k <= kMax; k++) {
+      const a = ev[k], b = ev[k + 1];
+      if (!a.c || !b.c) continue;
+      const pr = segProjection(nv.pos, a.c, b.c);
+      if (!pr) continue;
+      if (pr.along < -300 || pr.along > pr.len + 300) continue; // 区間の前後300mまで許容
+      // 路線から離れすぎ。環状線西側のように大きく迂回する区間では直線から数km離れるため、
+      // 許容幅は区間長に比例させる（短い区間では狭く、長い区間では広く）。
+      if (pr.perp > Math.max(1500, pr.len * 0.7)) continue;
+      const score = pr.perp + (tl && tl.k != null ? Math.abs(k - tl.k) * 200 : 0);
+      if (!best || score < best.score) best = { k, score };
+    }
+    if (!best) return false;
+    const k = best.k, a = ev[k], b = ev[k + 1];
+    let next;
+    if (v < 2 && b.c && dist(nv.pos, b.c) < 200) next = { k: k + 1, atStop: true, depAt: Date.now() };
+    else if (v < 2 && a.c && dist(nv.pos, a.c) < 200) next = { k, atStop: true, depAt: Date.now() };
+    // 走行中は速度基準を現在速度に置く（発車アナウンスを今さら言い直さない）
+    else next = { k, atStop: false, depAt: Date.now(), baseV: v };
+    if (next.k === seg.k && next.atStop === seg.atStop) return true;
+    nv.seg = next;
+    nv.spoken = new Set(); nv.lastMid = 0; nv.midK = -1; nv.zeroSince = 0;
+    nv.stopMinV = next.atStop ? v : null;
+    nv.pointArmed = new Set(); nv.pointPending = [];
+    return true;
+  }
+
   function locate() {
     if (nv.sim.on) return simLoc();
     const ev = nv.ev, n = nowSec();
@@ -803,8 +855,12 @@
     nv.src = "time";
     if (!ev.length) return null;
     // GPSが使えない時（地下・未許可）は時刻のみ
-    if (!gpsFresh()) return tl;
+    if (!gpsFresh()) { nv.gpsWasFresh = false; return tl; }
     resolveCoords();
+    // GPSが切れていた間（地下など）に駅を通過していると、区間が古いまま残り、復帰した瞬間に
+    // 次駅表示が前の駅へ巻き戻る。復帰後は現在位置から区間を再判定できるまで毎回試みる
+    // （復帰直後の測位は精度が悪いことがあるため、1回で決め打ちしない）。
+    if (!nv.gpsWasFresh && (!nv.seg || resyncSeg(tl))) nv.gpsWasFresh = true;
     // 初期位置：最初は時刻の判定を採用
     if (nv.seg == null) nv.seg = tl && tl.k != null ? { k: tl.k, atStop: !tl.kind || tl.kind !== "run", depAt: Date.now(), baseV: 0 } : { k: 0, atStop: true, depAt: Date.now(), baseV: 0 };
     const seg = nv.seg, v = nv.speed || 0;
@@ -1197,7 +1253,7 @@
     nv.stops = entry.stops;
     nv.ev = buildEvents(entry.stops);
     nv.meta = { type: entry.type || "", bound: entry.bound || "", company: entry.company || "", route: entry.route || "" };
-    nv.spoken = new Set(); nv.lastPhase = ""; nv.seg = null; nv.lastMid = 0; nv.midK = -1; nv.speaking = false; nv.coordsResolvedWithPos = false; nv.token++;
+    nv.spoken = new Set(); nv.lastPhase = ""; nv.seg = null; nv.lastMid = 0; nv.midK = -1; nv.speaking = false; nv.coordsResolvedWithPos = false; nv.gpsWasFresh = false; nv.token++;
     nv.setup = true; nv.ttsOff = false; nv.preloadAbort = false;
     nv.voiceOn = lsGet(VOICE_KEY, "1") !== "0";
     nv.cars = entry.cars ? String(entry.cars) : (lsGet(CAR_KEY, "") || (window.__cars||""));
