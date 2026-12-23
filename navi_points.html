@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.2.0 -->
+<!-- version: 1.2.1 -->
+<!-- 1.2.1: 追加・更新の直後に編集対象IDが残り続け、次の登録が新規追加ではなく
+     同じポイントの更新になってしまう問題を修正。追加・更新したら自動で入力を
+     クリアして新規モードに戻す（会社・路線は連続登録のため保持し、一覧も表示したまま）。
+     あわせて「新規登録中／編集中」をバナーとボタン文言・一覧の行ハイライトで明示する。 -->
 <!-- 1.2.0: ポイント一覧は最初から全件表示せず、「3.ポイントの内容」で会社・路線を
      選んだ後にその路線のポイントだけを表示する（マップのマーカーも同じ）。
      音声ファイルはURL入力ではなくアップロード方式に（Worker POST /api/navi-audio
@@ -37,6 +41,11 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px
 #gate{padding:40px 16px;text-align:center}
 #map{height:420px;width:100%;border-radius:8px;overflow:hidden;z-index:0}
 .scroll{overflow-x:auto}
+#modeMsg{border-radius:6px;padding:6px 9px;margin-top:8px;font-size:13px}
+#modeMsg.modeNew{background:rgba(46,125,50,.12);color:var(--ok)}
+#modeMsg.modeEdit{background:rgba(230,126,34,.16);color:#b25b00;font-weight:600}
+@media (prefers-color-scheme:dark){#modeMsg.modeEdit{color:#ffb26b}}
+tr.editing td{background:rgba(230,126,34,.14)}
 </style>
 </head>
 <body>
@@ -85,8 +94,9 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px
     </div>
     <div style="flex:0 0 auto"><label><input type="checkbox" id="fEnabled" checked> 有効</label></div>
   </div>
+  <div id="modeMsg" class="modeNew">新規登録中：ボタンで新しいポイントとして一覧に追加されます</div>
   <div class="row" style="margin-top:8px">
-    <div style="flex:0 0 auto"><button id="btnAdd" type="button">この内容で一覧に追加</button> <button class="sub" id="btnClearForm" type="button">入力をクリア（新規）</button></div>
+    <div style="flex:0 0 auto"><button id="btnAdd" type="button">この内容で一覧に追加（新規）</button> <button class="sub" id="btnClearForm" type="button">入力をクリア（新規）</button></div>
     <div class="mut" id="formMsg"></div>
   </div>
   <div class="mut" style="margin-top:6px">追加・編集・削除は下の一覧に反映されるだけで、まだ保存されません。「保存する」を押すと全ポイントがまとめて保存されます。次駅までの残り距離は、追加時に次駅の座標（HeartRails）から自動で計算します。</div>
@@ -195,13 +205,13 @@ function renderList() {
   }
   $("listCount").textContent = `(${$("fCompany").value} ${$("fRoute").value}: ${vis.length}件 / 全${points.length}件)`;
   $("tbl").innerHTML = "<tr><th>会社</th><th>路線</th><th>区間（方向）</th><th>次駅まで</th><th>条件（種別 / 行先）</th><th>読み上げ文 / 音声ファイル</th><th>状態</th><th></th></tr>" +
-    vis.map(p => `<tr>
+    vis.map(p => `<tr${p.id === editingId ? ' class="editing"' : ""}>
       <td>${esc(p.company)}</td><td>${esc(p.route)}</td>
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
       <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}</td>
-      <td>${p.enabled ? "有効" : "無効"}</td>
+      <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap"><button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
   renderMarkers();
@@ -211,7 +221,7 @@ $("tbl").addEventListener("click", e => {
   if (ed) editPoint(ed.dataset.edit);
   if (del) {
     points = points.filter(p => p.id !== del.dataset.del);
-    if (editingId === del.dataset.del) clearForm();
+    if (editingId === del.dataset.del) clearForm(true);
     renderList();
     $("saveMsg").textContent = "一覧から消しました（保存するまで反映されません）";
   }
@@ -257,6 +267,21 @@ $("btnUpload").onclick = async () => {
   finally { $("btnUpload").disabled = false; }
 };
 
+/* 新規／編集中の明示（1.2.1）。editingId が残ったまま次の登録をすると
+   新規追加のつもりが既存ポイントの更新になってしまうため、状態を常に見せる */
+function updateModeUI() {
+  const p = editingId ? points.find(x => x.id === editingId) : null;
+  if (p) {
+    $("modeMsg").className = "modeEdit";
+    $("modeMsg").textContent = `編集中：${p.company} ${p.route} ${p.fromStation} → ${p.toStation}（ボタンでこのポイントを更新します。新しく登録したい時は「入力をクリア（新規）」を押してください）`;
+    $("btnAdd").textContent = "この内容で一覧を更新（編集中）";
+  } else {
+    editingId = null;
+    $("modeMsg").className = "modeNew";
+    $("modeMsg").textContent = "新規登録中：ボタンで新しいポイントとして一覧に追加されます";
+    $("btnAdd").textContent = "この内容で一覧に追加（新規）";
+  }
+}
 function editPoint(id) {
   const p = points.find(x => x.id === id);
   if (!p) return;
@@ -271,23 +296,30 @@ function editPoint(id) {
   setFormAudio(p.audioUrl || "");
   $("fEnabled").checked = p.enabled !== false;
   setPin(p.lat, p.lon);
+  updateModeUI();
   renderList();
   if (map) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 14));
-  $("btnAdd").textContent = "この内容で一覧を更新";
   $("formMsg").textContent = "編集中（マップをクリックし直すと地点も変わります）";
 }
-function clearForm() {
+/* 入力をクリアして新規モードに戻す。keepCompanyRoute の時は会社・路線だけ残す
+   （同じ路線へ連続登録する時に一覧が消えたり選び直したりしなくて済むように） */
+function clearForm(keepCompanyRoute) {
+  const company = keepCompanyRoute ? $("fCompany").value : "";
+  const route = keepCompanyRoute ? $("fRoute").value : "";
   editingId = null;
   ["fFrom", "fTo", "fTypes", "fBounds", "fText"].forEach(id => $(id).value = "");
-  setCompanyRoute("", "");
+  setCompanyRoute(company, route);
   $("fAudioFile").value = "";
   setFormAudio("");
   $("fEnabled").checked = true;
-  $("btnAdd").textContent = "この内容で一覧に追加";
+  pin = null;
+  if (pinMarker) { pinMarker.remove(); pinMarker = null; }
+  $("pinMsg").textContent = "まだ地点が選ばれていません";
+  updateModeUI();
   $("formMsg").textContent = "";
   renderList();
 }
-$("btnClearForm").onclick = clearForm;
+$("btnClearForm").onclick = () => clearForm(true);
 
 $("btnAdd").onclick = async () => {
   const company = $("fCompany").value.trim(), route = $("fRoute").value.trim();
@@ -327,10 +359,13 @@ $("btnAdd").onclick = async () => {
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
-  renderList();
-  $("formMsg").innerHTML = `<span class="ok">一覧に${i >= 0 ? "更新" : "追加"}しました（${esc(note)}）。保存するまで反映されません</span>`;
-  editingId = p.id;
-  $("btnAdd").textContent = "この内容で一覧を更新";
+  /* 追加・更新したら自動で入力をクリアして新規モードに戻す（1.2.1）。
+     以前はここで editingId に今のポイントを入れたままにしていたため、
+     クリアしないと次の登録が新規追加ではなく同じポイントの更新になっていた。
+     会社・路線は連続登録のため残す。同じポイントを直し直したい時は
+     一覧の「編集」を押せばよい */
+  clearForm(true);
+  $("formMsg").innerHTML = `<span class="ok">一覧に${i >= 0 ? "更新" : "追加"}しました（${esc(note)}）。入力をクリアしたので次は新規追加です（会社・路線はそのまま）。保存するまで反映されません</span>`;
   $("btnAdd").disabled = false;
 };
 
