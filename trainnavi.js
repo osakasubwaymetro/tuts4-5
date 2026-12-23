@@ -1,14 +1,18 @@
-// trainnavi.js v1.15.0
-// 1.15.0: 車掌モードを追加（ユーザー要望。参考動画【車内放送】JRおおさか東線 普通 久宝寺行）。
-//        ボタン列の「車掌」を押すと、動画と同じ画面（左上：灰地に路線・種別｜行先、
-//        左下：白地に「ただいま／つぎは／まもなく」＋駅ナンバー＋駅名・ローマ字、
-//        右：ベージュ地に縦の路線図、対象駅を赤破線で囲み赤矢印）に切り替わる。
-//        タブレット放送として、右の駅をタップで対象駅選択、「ただいま」等の文字タップで
-//        放送種別切替、大きな駅名タップで放送（合成音声パーツ／端末音声）。
-//        路線名タップで自動追従に戻る。車掌モード中はフェーズ放送を止め（手動放送と
-//        被らないため）、地点放送は従来どおり別系統で鳴る。
-//        駅ナンバー・ローマ字はマスタに無いため、おおさか東線分を動画から収録し、
-//        他路線は番号なし・ローマ字なしで同じレイアウトで出す。
+// trainnavi.js v1.16.0
+// 1.16.0: 車掌モードを作り直し（ユーザー要望。参考動画が差し替わり、JR西日本の
+//        タブレット放送アプリ TrainAnnounce 再現動画の画面に合わせた）。
+//        一覧画面（黒地：乗務列車選択・列車番号 種別／行先・放送方法・放送言語、
+//        青い駅バーと赤＝次の放送／オレンジ＝到着前／ピンク＝発車前・発車後／
+//        済んだ放送は淡色、行ごとに左扉開・右扉開・無し＋自動、乗り換え案内、
+//        スポット放送、乗務終了、音量、音量・輝度）と、放送場面を押すと開く
+//        再生画面（薄青地：放送文・経過／全体時間・一時停止、扉開スポット放送、
+//        追加するスポット放送の言語と最大2つの追加・削除、乗り換え案内、
+//        黄色い停止・音量・音量・輝度）、スポット放送選択（マゼンタの一覧）と
+//        スポット再生画面（一回放送／繰り返し放送・閉じる・音量変更）。
+//        現在位置で次の放送（赤）が自動追従し、自動モードでは場面タップで
+//        すぐ放送して終わると一覧へ戻る（手動モードは再生ボタン待ち）。
+//        車掌モード中はフェーズ放送を止め、地点放送は従来どおり別系統で鳴る。
+// 1.15.0: 車掌モードを追加（参考動画の差し替えにより 1.16.0 で作り直し）。
 // 1.14.9: 最終フェーズの生成単位を変更（ユーザー要望）。「しょていていもくn」を1文で生成せず、
 //        「しょていていもく」で1パーツ、「n」（両数）で1パーツとして別々に生成して組み立てる。
 //        パーツ間は PART_GAP（0.5秒）、連呼の間は従来どおり0.3秒/2秒の交互。両数未設定時は「停車」連呼のまま。
@@ -154,7 +158,7 @@
   const TTS_KEY = "tuts4_navi_ttsurl";
   const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
   const POINTS_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-points.json"; // 地点トリガー音声（運営登録）
-  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "", pointSpeaking: false, pointSrc: null, pointTok: 0, cond: { on: false, idx: 0, mode: "tadaima", manual: false, builtFor: null, shownIdx: -1 } };
+  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "", pointSpeaking: false, pointSrc: null, pointTok: 0, cond: null };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -221,41 +225,127 @@
       @keyframes tnled { 50% { background:#5a2a2a; } }
       #tnOverlay .b-close { background:#c0392b; }
       #tnOverlay .b-cond { background:#8a5a2b; } #tnOverlay .b-cond.on { background:#c0392b; }
-      /* 車掌モード（1.15.0）: 参考動画と同じ画面 */
-      #tnCond { display:none; flex:1; min-width:0; background:#fff; color:#000; }
+      /* 車掌モード（1.16.0）: JR西日本タブレット放送 TrainAnnounce 再現動画の画面 */
+      #tnCond { display:none; flex:1; min-width:0; min-height:0; background:#11141d; color:#fff; }
       #tnOverlay.cond .tn-main { display:none; }
-      #tnOverlay.cond #tnCond { display:flex; }
-      #tnCond .cd-left { width:50%; display:flex; flex-direction:column; min-width:0; }
-      #tnCond .cd-head { height:45%; background:#666; color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2%; padding:2% 3%; box-sizing:border-box; cursor:pointer; }
-      #tnCond .cd-route { font-weight:bold; font-size:min(6.2vw,9vh); line-height:1.1; white-space:nowrap; text-shadow:2px 2px 0 rgba(0,0,0,.45); }
-      #tnCond .cd-type { font-weight:bold; font-size:min(4.6vw,7vh); line-height:1.15; white-space:nowrap; text-shadow:2px 2px 0 rgba(0,0,0,.45); font-family:"Hiragino Mincho ProN","Yu Mincho",serif; }
-      #tnCond .cd-type-en { font-size:min(2.2vw,3.4vh); line-height:1.1; text-shadow:1px 1px 0 rgba(0,0,0,.45); }
-      #tnCond .cd-body { flex:1; background:#fff; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:2% 3%; box-sizing:border-box; }
-      #tnCond .cd-mode { position:absolute; left:4%; top:9%; font-weight:bold; font-size:min(4.8vw,7.5vh); line-height:1; cursor:pointer;
-        color:#fff; -webkit-text-stroke:2px #000; text-shadow:2px 2px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000; }
-      #tnCond .cd-num { position:absolute; right:12%; top:4%; width:min(11vw,17vh); height:min(11vw,17vh); background:#4a7ca5; color:#fff;
-        display:flex; flex-direction:column; align-items:center; justify-content:center; font-weight:bold; line-height:1.02; }
-      #tnCond .cd-num .l { font-size:min(4.6vw,7vh); } #tnCond .cd-num .n { font-size:min(5.4vw,8.4vh); }
-      #tnCond .cd-num.none { background:transparent; }
-      #tnCond .cd-station { margin-top:16%; font-weight:bold; font-size:min(8vw,12.5vh); line-height:1.1; white-space:nowrap; cursor:pointer;
-        font-family:"Hiragino Mincho ProN","Yu Mincho",serif; }
-      #tnCond .cd-romaji { font-size:min(2.6vw,4vh); line-height:1.2; min-height:1.2em; }
-      #tnCond .cd-map { width:50%; background:#d9d0bf; position:relative; overflow-y:auto; overflow-x:hidden; scrollbar-width:none; }
-      #tnCond .cd-map::-webkit-scrollbar { display:none; }
-      #tnCond .cd-line { position:absolute; left:17%; top:0; bottom:0; width:9px; margin-left:-4px; background:#2e5f8a; }
-      #tnCond #cdRows { height:100%; display:flex; flex-direction:column; }
-      #tnCond .cd-row { position:relative; flex:0 0 14.5%; min-height:52px; display:flex; align-items:center; cursor:pointer; box-sizing:border-box; }
-      #tnCond .cd-row .dot { position:absolute; left:17%; width:20px; height:20px; margin-left:-10px; border-radius:50%; background:#000; z-index:1; }
-      #tnCond .cd-row .nm { margin-left:23%; font-weight:bold; font-size:min(4.4vw,6.8vh); line-height:1; white-space:nowrap; color:#000;
-        font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
-        text-shadow:2px 0 0 #fff,-2px 0 0 #fff,0 2px 0 #fff,0 -2px 0 #fff,2px 2px 0 #fff,-2px -2px 0 #fff,2px -2px 0 #fff,-2px 2px 0 #fff; }
-      #tnCond .cd-row.target { border:3px dashed #e60012; border-radius:8px; margin:0 1.5% 0 6%; }
-      #tnCond .cd-row.target .dot { left:12.2%; }
-      #tnCond .cd-row .arrow { position:absolute; left:17%; margin-left:-13px; width:0; height:0; z-index:2; display:none;
-        border-left:13px solid transparent; border-right:13px solid transparent; border-bottom:20px solid #e60012; }
-      #tnCond .cd-row.target .arrow { display:block; left:12.2%; }
-      #tnCond .cd-row.target.arrive .arrow { top:50%; transform:translateY(-50%); }
-      #tnCond .cd-row.target.next .arrow { top:calc(50% + 14px); }
+      #tnOverlay.cond #tnCond { display:block; }
+      #tnCond .ta-main { position:relative; height:100%; display:flex; flex-direction:column; overflow:hidden;
+        font-family:"Hiragino Sans","Meiryo",sans-serif; }
+      #tnCond button { font-family:inherit; cursor:pointer; }
+      /* 一覧画面（黒地） */
+      #tnCond .ta-dark { background:#11141d; color:#fff; }
+      #tnCond .ta-head { padding:6px 10px 4px; }
+      #tnCond .ta-head1 { display:flex; align-items:center; gap:10px; }
+      #tnCond .ta-trainsel { background:#2a3040; color:#cfe3ff; border:none; border-radius:4px;
+        font-size:12px; font-weight:bold; padding:4px 10px; white-space:nowrap; }
+      #tnCond .ta-train { flex:1; text-align:center; font-size:clamp(14px,2.6vw,22px); font-weight:bold; white-space:nowrap; overflow:hidden; }
+      #tnCond .ta-head2 { display:flex; align-items:flex-end; gap:14px; margin-top:2px; }
+      #tnCond .ta-hgroup { display:flex; flex-direction:column; align-items:center; gap:1px; }
+      #tnCond .ta-hgroup .lbl { font-size:10px; color:#ddd; }
+      #tnCond .ta-hgroup.right { margin-left:auto; }
+      #tnCond .ta-seg { display:flex; border:1px solid #888; border-radius:3px; overflow:hidden; }
+      #tnCond .ta-seg button { border:none; background:transparent; color:#fff; font-size:12px; padding:3px 12px; }
+      #tnCond .ta-seg button.on { background:#d9043d; font-weight:bold; }
+      #tnCond .ta-langs { display:flex; gap:4px; }
+      #tnCond .ta-langs button { border:1px solid #888; border-radius:3px; background:transparent; color:#ddd; font-size:11px; padding:3px 8px; }
+      #tnCond .ta-langs button.on { background:#d9043d; border-color:#d9043d; color:#fff; font-weight:bold; }
+      #tnCond .ta-list { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; position:relative; scrollbar-width:thin; }
+      #tnCond .ta-list-inner { position:relative; }
+      #tnCond .ta-vline { position:absolute; left:11%; top:0; bottom:0; width:5px; margin-left:-2px; background:#2440e6; z-index:1; }
+      #tnCond .ta-stbar { position:relative; background:#2440e6; color:#fff; font-weight:bold;
+        font-size:clamp(13px,2.2vw,19px); padding:3px 10px 3px 14%; line-height:1.25; }
+      #tnCond .ta-stbar .dot { position:absolute; left:11%; top:50%; width:13px; height:13px; margin:-6px 0 0 -6px;
+        border-radius:50%; background:#e60033; z-index:2; }
+      #tnCond .ta-scene { position:relative; display:flex; align-items:center; gap:8px; width:100%; box-sizing:border-box;
+        border:none; text-align:left; color:#fff; font-weight:bold; font-size:clamp(14px,2.5vw,21px);
+        padding:10px 10px 10px 14%; cursor:pointer; }
+      #tnCond .ta-scene.arr { background:#e07b39; }
+      #tnCond .ta-scene.pre, #tnCond .ta-scene.post { background:#d97aa8; }
+      #tnCond .ta-scene.next { background:#e60033; }
+      #tnCond .ta-scene.done { background:#aebfd0; color:#eef3f8; }
+      #tnCond .ta-scene .nm { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-shadow:1px 1px 0 rgba(0,0,0,.25); }
+      #tnCond .ta-door { display:flex; border:1px solid rgba(255,255,255,.85); border-radius:3px; overflow:hidden; flex:none; }
+      #tnCond .ta-door button { border:none; background:transparent; color:#fff; font-size:clamp(10px,1.7vw,14px); padding:4px 10px; }
+      #tnCond .ta-door button.on { background:#bfe9f7; color:#335; font-weight:bold; }
+      #tnCond .ta-auto { font-size:clamp(10px,1.7vw,14px); font-weight:normal; flex:none; }
+      #tnCond .ta-foot { padding:8px 10px 10px; display:flex; flex-direction:column; gap:8px; }
+      #tnCond .ta-foot-row { display:flex; align-items:center; gap:10px; }
+      #tnCond .ta-foot .lbl { font-size:clamp(12px,2vw,17px); white-space:nowrap; }
+      #tnCond .ta-transfer { display:flex; border:1px solid #888; border-radius:3px; overflow:hidden; }
+      #tnCond .ta-transfer button { border:none; background:transparent; color:#fff; font-size:clamp(12px,2vw,17px); padding:6px 26px; }
+      #tnCond .ta-transfer button.on { background:#bfe9f7; color:#335; font-weight:bold; }
+      #tnCond .ta-spotbtn { margin-left:auto; background:#e600c8; color:#fff; border:none; border-radius:3px;
+        font-size:clamp(13px,2.2vw,19px); font-weight:bold; padding:9px 34px; }
+      #tnCond .ta-endbtn, #tnCond .ta-volbtn { background:#6f8aa5; color:#fff; border:none; border-radius:3px;
+        font-size:clamp(12px,2vw,17px); padding:10px 30px; }
+      #tnCond .ta-volbtn { margin-left:auto; }
+      #tnCond .ta-vol { flex:1; text-align:center; font-size:clamp(12px,2vw,17px); }
+      /* 再生画面（薄青地） */
+      #tnCond .ta-light { background:#e8f2f8; color:#222; }
+      #tnCond .ta-play { flex:1; min-height:0; overflow-y:auto; padding:8px 18px; box-sizing:border-box; }
+      #tnCond .ta-play-head { position:relative; text-align:center; }
+      #tnCond .ta-close { position:absolute; left:0; top:0; border:none; background:transparent; color:#335;
+        font-size:13px; padding:2px 4px; }
+      #tnCond .ta-title { font-weight:bold; font-size:clamp(15px,2.6vw,22px); }
+      #tnCond .ta-langlbl { text-align:left; font-size:11px; color:#444; margin-top:2px; }
+      #tnCond .ta-bars { display:flex; gap:6px; justify-content:center; margin-top:-12px; }
+      #tnCond .ta-bars i { width:64px; height:14px; background:#e67e5a; display:block; }
+      #tnCond .ta-script { margin:14px 4px 8px; font-size:clamp(13px,2.2vw,19px); line-height:1.7; min-height:3.4em; }
+      #tnCond .ta-script .en { color:#334; }
+      #tnCond .ta-time { text-align:center; font-size:clamp(13px,2.2vw,19px); margin:18px 0 8px; font-variant-numeric:tabular-nums; }
+      #tnCond .ta-pause-row { display:flex; justify-content:center; gap:56px; }
+      #tnCond .ta-pause-wrap { text-align:center; font-size:12px; color:#333; }
+      #tnCond .ta-pause { display:flex; flex-direction:column; align-items:center; gap:2px; margin-top:3px;
+        background:#f4f9fc; border:1px solid #7a8aa0; border-radius:6px; color:#2244aa;
+        font-size:12px; padding:8px 20px; min-width:92px; }
+      #tnCond .ta-pause .ic { font-size:20px; font-weight:bold; line-height:1; }
+      #tnCond .ta-pause.repeat-on { background:#ffe3f7; border-color:#e600c8; color:#a0008a; }
+      #tnCond .ta-optrow { display:flex; align-items:center; gap:14px; margin:20px 4px 0; flex-wrap:wrap; }
+      #tnCond .ta-optrow .lbl { font-size:clamp(12px,2vw,17px); min-width:9.5em; }
+      #tnCond .ta-door2 { display:flex; border:1px solid #888; border-radius:3px; overflow:hidden; }
+      #tnCond .ta-door2 button { border:none; background:#f4f9fc; color:#333; font-size:clamp(12px,2vw,17px); padding:7px 30px; }
+      #tnCond .ta-door2 button.on { background:#d9043d; color:#fff; font-weight:bold; }
+      #tnCond .ta-langs2 { display:flex; gap:6px; }
+      #tnCond .ta-langs2 button { border:1px solid #888; border-radius:3px; background:#f4f9fc; color:#333; font-size:13px; padding:5px 16px; }
+      #tnCond .ta-langs2 button.on { background:#d9043d; border-color:#d9043d; color:#fff; font-weight:bold; }
+      #tnCond .ta-added { background:#f7fbfd; border:1px solid #d5e2ec; margin:10px 4px 0; padding:8px 12px; }
+      #tnCond .ta-add { border:none; background:transparent; color:#224; font-size:clamp(13px,2.2vw,18px); padding:4px 0; }
+      #tnCond .ta-add .plus { color:#2e9d4a; font-weight:bold; margin-right:8px; }
+      #tnCond .ta-added-item { display:flex; align-items:center; font-size:clamp(12px,2vw,17px); padding:5px 0; }
+      #tnCond .ta-added-item .nm { flex:1; }
+      #tnCond .ta-del { border:1px solid #e0a0b8; background:#fdeef4; color:#c04; border-radius:3px; font-size:11px; padding:2px 10px; }
+      #tnCond .ta-transfer2 { display:flex; border:1px solid #888; border-radius:3px; overflow:hidden; }
+      #tnCond .ta-transfer2 button { border:none; background:#f4f9fc; color:#333; font-size:clamp(12px,2vw,17px); padding:7px 34px; }
+      #tnCond .ta-transfer2 button.on { background:#d9043d; color:#fff; font-weight:bold; }
+      #tnCond .ta-play-foot { display:flex; align-items:center; gap:10px; padding:10px 14px 14px; }
+      #tnCond .ta-stop { background:#eaff00; color:#222; border:none; border-radius:3px;
+        font-size:clamp(14px,2.4vw,20px); font-weight:bold; padding:12px 64px; }
+      #tnCond .ta-volchange { margin-left:auto; background:#5a6570; color:#fff; border:none; border-radius:3px;
+        font-size:clamp(12px,2vw,17px); padding:12px 40px; }
+      /* スポット放送選択（マゼンタ） */
+      #tnCond .ta-overlay { position:absolute; inset:0; background:rgba(10,14,24,.55); z-index:3;
+        display:flex; align-items:flex-start; justify-content:center; padding-top:9%; box-sizing:border-box; }
+      #tnCond .ta-panel { width:min(88%,760px); max-height:82%; display:flex; flex-direction:column;
+        background:#141824; border:2px solid #e600c8; border-radius:4px; padding:10px 12px; box-sizing:border-box; }
+      #tnCond .ta-panel h3 { margin:0 0 8px; color:#fff; font-size:clamp(13px,2.2vw,18px); }
+      #tnCond .ta-tabs { display:flex; gap:6px; margin-bottom:8px; }
+      #tnCond .ta-tabs button { flex:1; border:1px solid #556; background:#2a3040; color:#cfe3ff;
+        font-size:13px; padding:6px 0; border-radius:3px; }
+      #tnCond .ta-tabs button.on { background:#46506a; color:#fff; font-weight:bold; }
+      #tnCond .ta-spotlist { overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+      #tnCond .ta-spotitem { background:#e600c8; color:#fff; border:1px solid #ffb3f2; border-radius:3px;
+        text-align:left; font-size:clamp(13px,2.2vw,18px); font-weight:bold; padding:11px 14px; }
+      #tnCond .ta-spotitem:disabled { opacity:.45; }
+      /* 音量・輝度 */
+      #tnCond .ta-volpanel { width:min(88%,420px); background:#1c2230; border:1px solid #667; border-radius:6px;
+        padding:16px; color:#fff; box-sizing:border-box; }
+      #tnCond .ta-volpanel h3 { margin:0 0 12px; font-size:17px; }
+      #tnCond .ta-volpanel .row { display:flex; align-items:center; gap:12px; margin:10px 0; font-size:15px; }
+      #tnCond .ta-volpanel .row .lbl { min-width:4.5em; }
+      #tnCond .ta-volpanel button { border:none; border-radius:4px; background:#46506a; color:#fff;
+        font-size:16px; padding:7px 18px; }
+      #tnCond .ta-volpanel input[type=range] { flex:1; }
+      #tnCond .ta-volpanel .close { width:100%; margin-top:10px; background:#6f8aa5; }
       #tnOverlay .b-pip { background:#1e8a8a; }
       #tnOverlay .tn-stop-card { color:#000; }
       #tnOverlay.brake .tn-type { background:#e60012; color:#fff; }
@@ -281,22 +371,7 @@
           <div class="cars" id="tnCars" title="タップで両数を設定"></div>
         </div>
       </div>
-      <div id="tnCond">
-        <div class="cd-left">
-          <div class="cd-head" id="cdHead" title="タップで自動追従に戻る">
-            <div class="cd-route" id="cdRoute"></div>
-            <div class="cd-type" id="cdType"></div>
-            <div class="cd-type-en" id="cdTypeEn"></div>
-          </div>
-          <div class="cd-body">
-            <div class="cd-mode" id="cdMode" title="タップで ただいま／つぎは／まもなく 切替"></div>
-            <div class="cd-num" id="cdNum"><span class="l" id="cdNumL"></span><span class="n" id="cdNumN"></span></div>
-            <div class="cd-station" id="cdStation" title="タップで放送"></div>
-            <div class="cd-romaji" id="cdRomaji"></div>
-          </div>
-        </div>
-        <div class="cd-map" id="cdMap"><div class="cd-line" id="cdLine"></div><div id="cdRows"></div></div>
-      </div>
+      <div id="tnCond"></div>
       <div class="tn-side">
         <button type="button" class="b-voice" id="tnVoiceBtn">🔊 音声</button>
         <button type="button" class="b-cond" id="tnCondBtn">🎤 車掌</button>
@@ -308,16 +383,10 @@
         <button type="button" class="b-close" id="tnCloseBtn">閉じる</button>
       </div>`;
     document.body.appendChild(d);
-    document.getElementById("tnVoiceBtn").onclick = () => { nv.voiceOn = !nv.voiceOn; lsSet(VOICE_KEY, nv.voiceOn ? "1" : "0"); renderBtns(); if (!nv.voiceOn) { cancelSpeech(); stopPointSpeech(); } else unlockAudio(); };
+    document.getElementById("tnVoiceBtn").onclick = () => { nv.voiceOn = !nv.voiceOn; lsSet(VOICE_KEY, nv.voiceOn ? "1" : "0"); renderBtns(); if (!nv.voiceOn) { cancelSpeech(); stopPointSpeech(); if (nv.cond) nv.cond.paused = true; } else unlockAudio(); };
     document.getElementById("tnCloseBtn").onclick = closeNavi;
     document.getElementById("tnCondBtn").onclick = () => setConductor(!nv.cond.on);
-    document.getElementById("cdMode").onclick = () => {
-      const order = ["tadaima", "tsugi", "mamonaku"];
-      nv.cond.mode = order[(order.indexOf(nv.cond.mode) + 1) % order.length];
-      nv.cond.manual = true; renderCond(nv.lastLoc, nv.lastPhase);
-    };
-    document.getElementById("cdStation").onclick = () => condBroadcast();
-    document.getElementById("cdHead").onclick = () => { nv.cond.manual = false; renderCond(nv.lastLoc, nv.lastPhase); };
+    document.getElementById("tnCond").addEventListener("click", condClick);
     // 音声API設定
     const cfg = document.createElement("div");
     cfg.id = "tnTtsCfg";
@@ -412,111 +481,401 @@
       renderCars();
     };
   }
-  // ---------- 車掌モード（1.15.0） ----------
-  // 参考動画（JRおおさか東線 普通 久宝寺行）の画面を再現する。
-  // 駅ナンバー・ローマ字はマスタに無いため、おおさか東線分だけ動画から収録。
-  const COND_LINES = [
-    { key: "おおさか東線", letter: "F", color: "#2e5f8a", name: "おおさか東線", stations: {
-      "大阪": [1, "Ōsaka"], "新大阪": [2, "Shin-Ōsaka"], "南吹田": [3, "Minami-Suita"], "JR淡路": [4, "JR-Awaji"],
-      "城北公園通": [5, "Shirokitakōendōri"], "JR野江": [6, "JR-Noe"], "鴫野": [7, "Shigino"], "放出": [8, "Hanaten"],
-      "高井田中央": [9, "Takaida-Chūō"], "JR河内永和": [10, "JR-Kawachi-Eiwa"], "JR俊徳道": [11, "JR-Shuntokumichi"],
-      "JR長瀬": [12, "JR-Nagase"], "衣摺加美北": [13, "Kizuri-Kamikita"], "新加美": [14, "Shin-Kami"], "久宝寺": [15, "Kyūhōji"] } },
+  // ---------- 車掌モード（1.16.0） ----------
+  // JR西日本タブレット放送 TrainAnnounce 再現動画の画面。
+  // 一覧（黒地）→ 放送場面タップ → 再生画面（薄青地）。スポット放送は
+  // マゼンタの一覧から選び、基本放送へ最大2つ追加するか、そのまま再生する。
+  const COND_SPOTS = [
+    { id: "left",    tab: "train", name: "左扉開案内",     text: "お出口は左側です。" },
+    { id: "right",   tab: "train", name: "右扉開案内",     text: "お出口は右側です。" },
+    { id: "manual",  tab: "train", name: "ドアの手動扱い", text: "ドアは自動では開きません。ドア横のボタンを押して、ドアをお開けください。" },
+    { id: "semiDep", tab: "train", name: "半自動ドア発車", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。" },
+    { id: "step",    tab: "train", name: "段差注意喚起",   text: "足元にご注意ください。" },
+    { id: "semiOpen",tab: "train", name: "半自動扉開案内", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。" },
+    { id: "transfer",tab: "conn",  name: "乗り換え案内",   text: "お乗り換えのお客様は、ご注意ください。" },
+    { id: "delay",   tab: "conn",  name: "遅延案内",       text: "この電車は遅れて運転しております。ご迷惑をおかけいたします。" },
+    { id: "crowd",   tab: "conn",  name: "混雑案内",       text: "車内が混み合っております。奥の方へお進みください。" },
   ];
-  const COND_TYPE_EN = { "普通": "Local", "各駅停車": "Local", "快速": "Rapid", "区間快速": "Regional Rapid", "新快速": "Special Rapid",
-    "急行": "Express", "準急": "Semi-Express", "特急": "Limited Express", "快速急行": "Rapid Express", "区間急行": "Section Express" };
-  const COND_MODES = { tadaima: "ただいま", tsugi: "つぎは", mamonaku: "まもなく" };
-  function condLine() {
-    const route = String((nv.meta && nv.meta.route) || "");
-    return COND_LINES.find(l => route.includes(l.key)) || null;
+  const COND_LANGS = [["ja", "日本語"], ["en", "英語"], ["zh", "中国語"], ["ko", "韓国語"]];
+  function condInit() {
+    return { on: false, screen: "list", sel: null, spotSel: null, spotFrom: "main", spotTab: "train",
+      method: "auto", transfer: true, langs: { ja: true, en: true, zh: false, ko: false },
+      doors: {}, added: {}, done: new Set(), volume: 5, bright: 1, volOpen: false,
+      playing: false, paused: false, repeat: false, elapsed: 0, total: 0, timer: null,
+      sig: "", scenesFor: null, scenes: null, curIdx: -1 };
   }
-  function condRouteName() {
-    const line = condLine();
-    if (line) return line.letter + " " + line.name;
-    let r = String((nv.meta && nv.meta.route) || "").trim();
-    const comp = String((nv.meta && nv.meta.company) || "").trim();
-    if (comp && r.startsWith(comp)) r = r.slice(comp.length);
-    r = r.replace(/^JR/, "").replace(/\[.*\]$/, "");
-    return r || "列車";
+  nv.cond = condInit();
+  // 放送場面の一覧。駅ごとに 到着前（オレンジ）→ 駅バー（青）→ 発車前（始発のみ・ピンク）
+  // → 発車後（ピンク）。終着は到着前と駅バーだけ。
+  function condScenes() {
+    if (nv.cond.scenesFor === nv.ev && nv.cond.scenes) return nv.cond.scenes;
+    const scenes = [], items = [];
+    (nv.ev || []).forEach((e, k) => {
+      const arr = { id: "arr:" + k, kind: "arr", k, name: e.name, label: e.name + "到着前" };
+      scenes.push(arr); items.push({ scene: arr });
+      items.push({ station: e.name });
+      if (k === 0) {
+        const pre = { id: "pre:0", kind: "pre", k, name: e.name, label: e.name + "発車前" };
+        scenes.push(pre); items.push({ scene: pre });
+      }
+      if (k < nv.ev.length - 1) {
+        const post = { id: "post:" + k, kind: "post", k, name: e.name, label: e.name + "発車後" };
+        scenes.push(post); items.push({ scene: post });
+      }
+    });
+    nv.cond.scenesFor = nv.ev;
+    nv.cond.scenes = { scenes, items };
+    return nv.cond.scenes;
+  }
+  function condSceneById(id) {
+    return condScenes().scenes.find(x => x.id === id) || null;
+  }
+  // 現在位置から「次の放送」の場面番号を決める（赤い行）。
+  function condAutoIdx(loc, phase) {
+    const { scenes } = condScenes();
+    if (!scenes.length) return -1;
+    const find = id => scenes.findIndex(x => x.id === id);
+    if (!loc) return 0;
+    const last = nv.ev.length - 1;
+    if (loc.kind === "wait") return Math.max(0, find("arr:0"));
+    if (loc.kind === "stop") {
+      if (loc.k >= last) return Math.max(0, find("arr:" + last));
+      return Math.max(0, find(loc.k === 0 ? "pre:0" : "post:" + loc.k));
+    }
+    if (phase === "brake" || phase === "pfend" || phase === "mid")
+      return Math.max(0, find("arr:" + Math.min(loc.k + 1, last)));
+    return Math.max(0, find("post:" + loc.k));
+  }
+  function condCurrentIdx(loc, phase) {
+    const { scenes } = condScenes();
+    let i = condAutoIdx(loc, phase);
+    while (i < scenes.length - 1 && nv.cond.done.has(scenes[i].id)) i++;
+    return i;
+  }
+  function condDoor(scene) {
+    return nv.cond.doors[scene.id] || (scene.kind === "arr" ? "left" : "none");
+  }
+  function condScript(scene) {
+    const type = (nv.meta && nv.meta.type) || "普通";
+    const bound = (nv.meta && nv.meta.bound) || (nv.ev.length ? nv.ev[nv.ev.length - 1].name : "");
+    const next = nv.ev[scene.k + 1] ? nv.ev[scene.k + 1].name : "";
+    const ja = [], en = [];
+    if (scene.kind === "arr") {
+      ja.push(`まもなく、${scene.name}、${scene.name}です。`);
+      en.push(`We will soon arrive at ${scene.name}.`);
+      if (nv.cond.transfer) ja.push("お乗り換えのお客様は、ご注意ください。");
+    } else if (scene.kind === "pre") {
+      ja.push(`この電車は、${type}、${bound}行きです。`, "発車いたします。ご注意ください。");
+      en.push(`This is the ${type} train bound for ${bound}.`);
+    } else {
+      if (scene.k === 0) ja.push(`この電車は、${type}、${bound}行きです。`);
+      if (next) { ja.push(`次は、${next}、${next}です。`); en.push(`The next station is ${next}.`); }
+    }
+    const door = condDoor(scene);
+    if (door === "left") ja.push("お出口は左側です。");
+    if (door === "right") ja.push("お出口は右側です。");
+    (nv.cond.added[scene.id] || []).forEach(id => {
+      const sp = COND_SPOTS.find(x => x.id === id);
+      if (sp) ja.push(sp.text);
+    });
+    return { ja, en };
+  }
+  function condSpotScript(spot) { return { ja: [spot.text], en: [] }; }
+  function condParts(script) {
+    const parts = [];
+    if (nv.cond.langs.ja) script.ja.forEach(t => t.split(/(?<=。)/).filter(Boolean).forEach(x => parts.push(x)));
+    if (nv.cond.langs.en) script.en.forEach(t => parts.push(t));
+    if (!parts.length) script.ja.forEach(t => parts.push(t));
+    return parts;
+  }
+  function condEstimate(script) {
+    const jaLen = nv.cond.langs.ja ? script.ja.join("").length : 0;
+    const enWords = nv.cond.langs.en ? script.en.join(" ").split(/\s+/).filter(Boolean).length : 0;
+    return Math.max(6, Math.round(jaLen * 0.26 + enWords * 0.5 + condParts(script).length * PART_GAP));
   }
   function setConductor(on) {
+    if (!nv.cond) nv.cond = condInit();
     nv.cond.on = !!on;
-    nv.cond.manual = false;
-    nv.cond.shownIdx = -1;
+    nv.cond.screen = "list"; nv.cond.sel = null; nv.cond.spotSel = null; nv.cond.volOpen = false;
+    nv.cond.sig = ""; nv.cond.curIdx = -1;
+    if (!nv.cond.on) condStopPlayback(false);
     const ov = document.getElementById("tnOverlay");
     if (ov) ov.classList.toggle("cond", nv.cond.on);
     const b = document.getElementById("tnCondBtn");
     if (b) { b.classList.toggle("on", nv.cond.on); b.textContent = nv.cond.on ? "🎤 車掌ON" : "🎤 車掌"; }
-    if (nv.cond.on) { buildCondRows(); renderCond(nv.lastLoc, nv.lastPhase); }
+    if (nv.cond.on) renderCond(nv.lastLoc, nv.lastPhase);
   }
-  function buildCondRows() {
-    const rows = document.getElementById("cdRows");
-    if (!rows || !nv.ev) return;
-    const line = condLine();
-    document.getElementById("cdLine").style.background = line ? line.color : "#2e5f8a";
-    rows.innerHTML = "";
-    // 路線図は進行方向が上（動画と同じく、始発側が下・終着側が上）
-    for (let k = nv.ev.length - 1; k >= 0; k--) {
-      const row = document.createElement("div");
-      row.className = "cd-row"; row.dataset.k = k;
-      row.innerHTML = `<span class="arrow"></span><span class="dot"></span><span class="nm">${esc(nv.ev[k].name)}</span>`;
-      row.onclick = () => {
-        nv.cond.idx = k; nv.cond.manual = true;
-        nv.cond.mode = (nv.lastLoc && nv.lastLoc.kind !== "run" && nv.lastLoc.k === k) ? "tadaima" : "tsugi";
-        renderCond(nv.lastLoc, nv.lastPhase);
-      };
-      rows.appendChild(row);
+  function condFmtTime(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+  }
+  function condLangsHtml(cls) {
+    return COND_LANGS.map(([k, label]) =>
+      `<button type="button" class="${nv.cond.langs[k] ? "on" : ""}" data-act="lang" data-v="${k}">${label}</button>`).join("");
+  }
+  function condDoorHtml(scene, cls) {
+    const door = condDoor(scene);
+    return [["left", "左扉開"], ["right", "右扉開"], ["none", "無し"]].map(([v, label]) =>
+      `<button type="button" class="${door === v ? "on" : ""}" data-act="door" data-scene="${scene.id}" data-v="${v}">${label}</button>`).join("");
+  }
+  function condTransferHtml(cls) {
+    return `<div class="${cls}">
+      <button type="button" class="${!nv.cond.transfer ? "on" : ""}" data-act="transfer" data-v="0">無し</button>
+      <button type="button" class="${nv.cond.transfer ? "on" : ""}" data-act="transfer" data-v="1">有り</button></div>`;
+  }
+  function condSpotOverlayHtml() {
+    const added = nv.cond.sel ? (nv.cond.added[nv.cond.sel] || []) : [];
+    const items = COND_SPOTS.filter(x => x.tab === nv.cond.spotTab).map(sp => {
+      const dis = nv.cond.spotFrom === "add" && (added.includes(sp.id) || added.length >= 2);
+      return `<button type="button" class="ta-spotitem" data-act="spotpick" data-v="${sp.id}" ${dis ? "disabled" : ""}>${esc(sp.name)}</button>`;
+    }).join("");
+    return `<div class="ta-overlay" data-act="spotclose"><div class="ta-panel">
+      <h3>スポット放送選択</h3>
+      <div class="ta-tabs">
+        <button type="button" class="${nv.cond.spotTab === "train" ? "on" : ""}" data-act="spottab" data-v="train">列車案内</button>
+        <button type="button" class="${nv.cond.spotTab === "conn" ? "on" : ""}" data-act="spottab" data-v="conn">接続案内等</button>
+      </div>
+      <div class="ta-spotlist">${items}</div></div></div>`;
+  }
+  function condVolOverlayHtml() {
+    if (!nv.cond.volOpen) return "";
+    return `<div class="ta-overlay" data-act="volclose"><div class="ta-volpanel">
+      <h3>音量・輝度</h3>
+      <div class="row"><span class="lbl">音量</span>
+        <button type="button" data-act="vol" data-v="-1">−</button>
+        <span style="min-width:2em;text-align:center">${nv.cond.volume}</span>
+        <button type="button" data-act="vol" data-v="1">＋</button></div>
+      <div class="row"><span class="lbl">輝度</span>
+        <input type="range" id="taBright" min="40" max="110" value="${Math.round(nv.cond.bright * 100)}"></div>
+      <button type="button" class="close" data-act="volclosebtn">閉じる</button></div></div>`;
+  }
+  function condListHtml(loc, phase) {
+    const { scenes, items } = condScenes();
+    const cur = condCurrentIdx(loc, phase);
+    const auto = condAutoIdx(loc, phase);
+    const type = (nv.meta && nv.meta.type) || "普通";
+    const bound = (nv.meta && nv.meta.bound) || (nv.ev.length ? nv.ev[nv.ev.length - 1].name : "");
+    const num = (nv.meta && nv.meta.number) || "";
+    const rows = items.map(it => {
+      if (it.station) return `<div class="ta-stbar"><span class="dot"></span>${esc(it.station)}</div>`;
+      const sc = it.scene, idx = scenes.indexOf(sc);
+      const cls = idx === cur ? "next" : (idx < auto || nv.cond.done.has(sc.id)) ? "done" : sc.kind;
+      return `<div class="ta-scene ${cls}" data-act="scene" data-v="${sc.id}" ${idx === cur ? 'id="taCurRow"' : ""}>
+        <span class="nm">${esc(sc.label)}</span>
+        <span class="ta-door">${condDoorHtml(sc)}</span>
+        <span class="ta-auto">自動</span></div>`;
+    }).join("");
+    return `<div class="ta-main ta-dark">
+      <div class="ta-head">
+        <div class="ta-head1">
+          <button type="button" class="ta-trainsel" data-act="trainsel">乗務列車選択</button>
+          <div class="ta-train">${esc([num, type + (bound ? "／" + bound : "")].filter(Boolean).join(" "))}</div>
+        </div>
+        <div class="ta-head2">
+          <div class="ta-hgroup"><span class="lbl">放送方法</span>
+            <div class="ta-seg">
+              <button type="button" class="${nv.cond.method === "auto" ? "on" : ""}" data-act="method" data-v="auto">自動</button>
+              <button type="button" class="${nv.cond.method === "manual" ? "on" : ""}" data-act="method" data-v="manual">手動</button>
+            </div></div>
+          <div class="ta-hgroup right"><span class="lbl">放送言語</span>
+            <div class="ta-langs">${condLangsHtml()}</div></div>
+        </div>
+      </div>
+      <div class="ta-list" id="taList"><div class="ta-list-inner"><div class="ta-vline"></div>${rows}</div></div>
+      <div class="ta-foot">
+        <div class="ta-foot-row"><span class="lbl">乗り換え案内</span>${condTransferHtml("ta-transfer")}
+          <button type="button" class="ta-spotbtn" data-act="spotmain">スポット放送</button></div>
+        <div class="ta-foot-row">
+          <button type="button" class="ta-endbtn" data-act="end">乗務終了</button>
+          <span class="ta-vol">音量：${nv.cond.volume}</span>
+          <button type="button" class="ta-volbtn" data-act="volopen">音量・輝度</button></div>
+      </div>
+      ${nv.cond.screen === "spot" ? condSpotOverlayHtml() : ""}
+      ${condVolOverlayHtml()}
+    </div>`;
+  }
+  function condPlayHtml() {
+    const isSpot = nv.cond.screen === "spotplay";
+    const scene = isSpot ? null : condSceneById(nv.cond.sel);
+    const spot = isSpot ? COND_SPOTS.find(x => x.id === nv.cond.spotSel) : null;
+    if (!scene && !spot) return condListHtml(nv.lastLoc, nv.lastPhase);
+    const script = spot ? condSpotScript(spot) : condScript(scene);
+    const bars = COND_LANGS.filter(([k]) => nv.cond.langs[k]).map(() => "<i></i>").join("");
+    const pauseBtn = `<div class="ta-pause-wrap">${isSpot ? "一回放送" : ""}
+      <button type="button" class="ta-pause" data-act="pause">
+        <span class="ic">${nv.cond.paused ? "▶" : "❚❚"}</span>${nv.cond.paused ? "再生" : "一時停止"}</button></div>`;
+    const repeatBtn = isSpot ? `<div class="ta-pause-wrap">繰り返し放送
+      <button type="button" class="ta-pause ${nv.cond.repeat ? "repeat-on" : ""}" data-act="repeat">
+        <span class="ic">↻</span>再生</button></div>` : "";
+    let opts = "";
+    if (!isSpot) {
+      const added = nv.cond.added[scene.id] || [];
+      const addedItems = added.map(id => {
+        const sp = COND_SPOTS.find(x => x.id === id);
+        return sp ? `<div class="ta-added-item"><span class="nm">${esc(sp.name)}</span>
+          <button type="button" class="ta-del" data-act="delspot" data-v="${id}">削除</button></div>` : "";
+      }).join("");
+      opts = `
+      <div class="ta-optrow"><span class="lbl">扉開スポット放送</span>
+        <div class="ta-door2">${condDoorHtml(scene)}</div></div>
+      <div class="ta-optrow"><span class="lbl">追加するスポット放送</span>
+        <div class="ta-langs2">${condLangsHtml()}</div></div>
+      <div class="ta-added">
+        <button type="button" class="ta-add" data-act="addspot"><span class="plus">＋</span>スポット放送を追加</button>
+        ${addedItems}</div>
+      <div class="ta-optrow"><span class="lbl">乗り換え案内</span>${condTransferHtml("ta-transfer2")}</div>`;
     }
-    nv.cond.builtFor = nv.ev;
-    requestAnimationFrame(() => { const l = document.getElementById("cdLine"); if (l) l.style.height = rows.scrollHeight + "px"; });
+    return `<div class="ta-main ta-light">
+      <div class="ta-play">
+        <div class="ta-play-head">
+          ${isSpot ? '<button type="button" class="ta-close" data-act="closeplay">閉じる</button>' : ""}
+          <div class="ta-title">${esc(spot ? spot.name : scene.label)}</div>
+          <div class="ta-langlbl">放送言語</div>
+          <div class="ta-bars">${bars}</div>
+        </div>
+        <div class="ta-script">
+          ${nv.cond.langs.ja ? `<div>日：${esc(script.ja.join(""))}</div>` : ""}
+          ${nv.cond.langs.en && script.en.length ? `<div class="en">英：${esc(script.en.join(" "))}</div>` : ""}
+        </div>
+        <div class="ta-time" id="taTime">${condFmtTime(nv.cond.elapsed)} / ${condFmtTime(nv.cond.total)}</div>
+        <div class="ta-pause-row">${pauseBtn}${repeatBtn}</div>
+        ${opts}
+      </div>
+      <div class="ta-play-foot">
+        <button type="button" class="ta-stop" data-act="stop">停止</button>
+        <span class="ta-vol">音量：${nv.cond.volume}</span>
+        <button type="button" class="ta-volchange" data-act="volopen">${isSpot ? "音量変更" : "音量・輝度"}</button>
+      </div>
+      ${nv.cond.screen === "spot" ? condSpotOverlayHtml() : ""}
+      ${condVolOverlayHtml()}
+    </div>`;
   }
   function renderCond(loc, phase) {
-    if (!nv.cond.on || !nv.ev || !nv.ev.length) return;
-    if (nv.cond.builtFor !== nv.ev) buildCondRows();
-    if (!nv.cond.manual && loc) {
-      if (loc.kind === "run") {
-        nv.cond.idx = Math.min(loc.k + 1, nv.ev.length - 1);
-        nv.cond.mode = (phase === "brake" || phase === "pfend" || phase === "mid") ? "mamonaku" : "tsugi";
-      } else {
-        nv.cond.idx = Math.min(loc.k, nv.ev.length - 1);
-        nv.cond.mode = "tadaima";
-      }
+    if (!nv.cond || !nv.cond.on || !nv.ev || !nv.ev.length) return;
+    const el = document.getElementById("tnCond");
+    if (!el) return;
+    el.style.filter = nv.cond.bright !== 1 ? `brightness(${nv.cond.bright})` : "";
+    const cur = condCurrentIdx(loc, phase);
+    const sig = JSON.stringify([nv.cond.screen, nv.cond.sel, nv.cond.spotSel, nv.cond.spotFrom, nv.cond.spotTab,
+      nv.cond.method, nv.cond.transfer, nv.cond.langs, nv.cond.doors, nv.cond.added, [...nv.cond.done],
+      nv.cond.volume, nv.cond.volOpen, nv.cond.paused, nv.cond.repeat, cur, condAutoIdx(loc, phase), nv.ev.length]);
+    if (sig === nv.cond.sig) return;
+    nv.cond.sig = sig;
+    const prevScroll = (() => { const l = document.getElementById("taList"); return l ? l.scrollTop : null; })();
+    el.innerHTML = (nv.cond.screen === "play" || nv.cond.screen === "spotplay" ||
+      (nv.cond.screen === "spot" && nv.cond.spotFrom === "add")) ? condPlayHtml() : condListHtml(loc, phase);
+    const bright = document.getElementById("taBright");
+    if (bright) bright.oninput = e => { nv.cond.bright = Number(e.target.value) / 100; el.style.filter = `brightness(${nv.cond.bright})`; };
+    const list = document.getElementById("taList");
+    if (list) {
+      if (nv.cond.curIdx !== cur) {
+        nv.cond.curIdx = cur;
+        const row = document.getElementById("taCurRow");
+        if (row) list.scrollTop = Math.max(0, row.offsetTop - list.clientHeight * 0.35);
+      } else if (prevScroll != null) list.scrollTop = prevScroll;
     }
-    const idx = Math.max(0, Math.min(nv.cond.idx, nv.ev.length - 1));
-    nv.cond.idx = idx;
-    const name = nv.ev[idx].name;
-    const line = condLine();
-    const st = line && line.stations[name];
-    document.getElementById("cdRoute").textContent = condRouteName();
-    const type = (nv.meta && nv.meta.type) || "普通";
-    const bound = (nv.meta && nv.meta.bound) || nv.ev[nv.ev.length - 1].name;
-    document.getElementById("cdType").textContent = bound ? `${type} | ${bound}` : type;
-    const boundSt = line && line.stations[bound];
-    document.getElementById("cdTypeEn").textContent =
-      [COND_TYPE_EN[type] || "", boundSt ? boundSt[1] : ""].filter(Boolean).join(" | ");
-    document.getElementById("cdMode").textContent = COND_MODES[nv.cond.mode] || "";
-    const numEl = document.getElementById("cdNum");
-    numEl.classList.toggle("none", !st);
-    numEl.style.background = st ? (line.color === "#2e5f8a" ? "#4a7ca5" : line.color) : "transparent";
-    document.getElementById("cdNumL").textContent = st ? line.letter : "";
-    document.getElementById("cdNumN").textContent = st ? String(st[0]).padStart(2, "0") : "";
-    document.getElementById("cdStation").textContent = name;
-    document.getElementById("cdRomaji").textContent = st ? st[1] : "";
-    document.querySelectorAll("#cdRows .cd-row").forEach(row => {
-      const target = Number(row.dataset.k) === idx;
-      row.classList.toggle("target", target);
-      row.classList.toggle("arrive", target && nv.cond.mode === "tadaima");
-      row.classList.toggle("next", target && nv.cond.mode !== "tadaima");
-      if (target && nv.cond.shownIdx !== idx) {
-        nv.cond.shownIdx = idx;
-        const map = document.getElementById("cdMap");
-        map.scrollTop = Math.max(0, row.offsetTop - map.clientHeight * 0.72);
-      }
-    });
   }
-  function condBroadcast() {
-    if (!nv.ev || !nv.ev[nv.cond.idx]) return;
+  function condSpeakCurrent() {
+    const isSpot = nv.cond.screen === "spotplay";
+    const scene = isSpot ? null : condSceneById(nv.cond.sel);
+    const spot = isSpot ? COND_SPOTS.find(x => x.id === nv.cond.spotSel) : null;
+    if (!scene && !spot) return;
+    const script = spot ? condSpotScript(spot) : condScript(scene);
+    nv.cond.total = condEstimate(script);
+    nv.cond.elapsed = 0;
+    nv.cond.playing = true; nv.cond.paused = false;
     unlockAudio();
-    say([COND_MODES[nv.cond.mode], nv.ev[nv.cond.idx].name]);
+    say(condParts(script));
+    condStartTimer();
+    nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
+  }
+  function condStartTimer() {
+    clearInterval(nv.cond.timer);
+    nv.cond.timer = setInterval(() => {
+      if (!nv.cond.on || (nv.cond.screen !== "play" && nv.cond.screen !== "spotplay")) { clearInterval(nv.cond.timer); return; }
+      if (nv.cond.playing && !nv.cond.paused) {
+        nv.cond.elapsed += 0.25;
+        const t = document.getElementById("taTime");
+        if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
+        if (nv.cond.elapsed >= nv.cond.total && (!nv.speaking || nv.cond.elapsed > nv.cond.total + 25)) condFinish();
+      }
+    }, 250);
+  }
+  function condFinish() {
+    if (nv.cond.screen === "spotplay" && nv.cond.repeat) { condSpeakCurrent(); return; }
+    if (nv.cond.screen === "play" && nv.cond.sel) nv.cond.done.add(nv.cond.sel);
+    condStopPlayback(false);
+    nv.cond.screen = "list"; nv.cond.sel = null; nv.cond.spotSel = null;
+    nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
+  }
+  function condStopPlayback(stopAudio) {
+    clearInterval(nv.cond.timer); nv.cond.timer = null;
+    nv.cond.playing = false; nv.cond.paused = false; nv.cond.repeat = false;
+    if (stopAudio) cancelSpeech();
+    try { if (window.speechSynthesis && speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
+    try { if (nv.audio && nv.audio.state === "suspended") nv.audio.resume(); } catch (e) {}
+  }
+  function condOpenScene(id) {
+    const scene = condSceneById(id);
+    if (!scene) return;
+    nv.cond.sel = id; nv.cond.spotSel = null; nv.cond.screen = "play";
+    nv.cond.elapsed = 0; nv.cond.total = condEstimate(condScript(scene));
+    nv.cond.playing = false; nv.cond.paused = nv.cond.method !== "auto";
+    nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
+    if (nv.cond.method === "auto") condSpeakCurrent();
+  }
+  function condOpenSpot(id) {
+    const spot = COND_SPOTS.find(x => x.id === id);
+    if (!spot) return;
+    nv.cond.spotSel = id; nv.cond.screen = "spotplay"; nv.cond.repeat = false;
+    nv.cond.elapsed = 0; nv.cond.total = condEstimate(condSpotScript(spot));
+    nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
+    condSpeakCurrent();
+  }
+  function condClick(e) {
+    const t = e.target.closest("[data-act]");
+    if (!t) return;
+    const act = t.dataset.act, v = t.dataset.v;
+    const rerender = () => { nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase); };
+    if (act === "door") { nv.cond.doors[t.dataset.scene] = v; rerender(); }
+    else if (act === "scene") { if (!e.target.closest("[data-act='door']")) condOpenScene(v); }
+    else if (act === "method") { nv.cond.method = v; rerender(); }
+    else if (act === "lang") { nv.cond.langs[v] = !nv.cond.langs[v]; rerender(); }
+    else if (act === "transfer") { nv.cond.transfer = v === "1"; rerender(); }
+    else if (act === "trainsel") { closeNavi(); }
+    else if (act === "end") { setConductor(false); }
+    else if (act === "spotmain") { nv.cond.spotFrom = "main"; nv.cond.screen = "spot"; rerender(); }
+    else if (act === "addspot") { nv.cond.spotFrom = "add"; nv.cond.screen = "spot"; rerender(); }
+    else if (act === "spottab") { nv.cond.spotTab = v; rerender(); }
+    else if (act === "spotclose") { if (e.target === t) { nv.cond.screen = nv.cond.spotFrom === "add" ? "play" : "list"; rerender(); } }
+    else if (act === "spotpick") {
+      if (nv.cond.spotFrom === "add" && nv.cond.sel) {
+        const added = nv.cond.added[nv.cond.sel] || (nv.cond.added[nv.cond.sel] = []);
+        if (added.length < 2 && !added.includes(v)) added.push(v);
+        nv.cond.screen = "play"; rerender();
+      } else condOpenSpot(v);
+    }
+    else if (act === "delspot") {
+      const added = nv.cond.added[nv.cond.sel] || [];
+      nv.cond.added[nv.cond.sel] = added.filter(x => x !== v); rerender();
+    }
+    else if (act === "pause") {
+      if (!nv.cond.playing) { condSpeakCurrent(); return; }
+      nv.cond.paused = !nv.cond.paused;
+      try { if (window.speechSynthesis) nv.cond.paused ? speechSynthesis.pause() : speechSynthesis.resume(); } catch (err) {}
+      try { if (nv.audio) nv.cond.paused ? nv.audio.suspend() : nv.audio.resume(); } catch (err) {}
+      rerender();
+    }
+    else if (act === "repeat") {
+      nv.cond.repeat = !nv.cond.repeat;
+      if (nv.cond.repeat && !nv.cond.playing) condSpeakCurrent(); else rerender();
+    }
+    else if (act === "stop") { condStopPlayback(true); condFinish(); }
+    else if (act === "closeplay") { condStopPlayback(true); nv.cond.screen = "list"; nv.cond.spotSel = null; rerender(); }
+    else if (act === "volopen") { nv.cond.volOpen = true; rerender(); }
+    else if (act === "volclose") { if (e.target === t) { nv.cond.volOpen = false; rerender(); } }
+    else if (act === "volclosebtn") { nv.cond.volOpen = false; rerender(); }
+    else if (act === "vol") { nv.cond.volume = Math.max(0, Math.min(10, nv.cond.volume + Number(v))); rerender(); }
   }
   function renderBtns() {
     const v = document.getElementById("tnVoiceBtn"); v.classList.toggle("off", !nv.voiceOn);
@@ -612,7 +971,11 @@
       cancelSpeech();
       const ctx = nv.audio, list = []; let t = ctx.currentTime + 0.03;
       bufs.forEach((buf, i) => {
-        const tr = trimInfo(buf), src = ctx.createBufferSource(); src.buffer = buf; src.connect(pipAudioTarget());
+        const tr = trimInfo(buf), src = ctx.createBufferSource(); src.buffer = buf;
+        if (nv.cond && nv.cond.playing && nv.cond.volume !== 5) {
+          const g = ctx.createGain(); g.gain.value = nv.cond.volume / 5;
+          src.connect(g); g.connect(pipAudioTarget());
+        } else src.connect(pipAudioTarget());
         src.start(t, tr.off, tr.dur); t += tr.dur + (gaps ? gaps[i % gaps.length] : PART_GAP); list.push(src);
       });
       const last = list[list.length - 1];
@@ -627,7 +990,7 @@
     try {
       cancelSpeech();
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = "ja-JP"; u.pitch = 1.2; u.rate = 1.0; u.volume = 1;
+      u.lang = "ja-JP"; u.pitch = 1.2; u.rate = 1.0; u.volume = (nv.cond && nv.cond.playing) ? Math.min(1, nv.cond.volume / 5) : 1;
       const v = pickVoice(); if (v) u.voice = v;
       nv.speaking = true; nv.spokenAnything = true; nv.lastSaid = text;
       u.onend = u.onerror = () => { nv.speaking = false; };
@@ -1273,7 +1636,11 @@
   function playPointBuffer(buf, label) {
     try {
       const ctx = nv.audio, tr = trimInfo(buf), src = ctx.createBufferSource();
-      src.buffer = buf; src.connect(pipAudioTarget());
+      src.buffer = buf;
+        if (nv.cond && nv.cond.playing && nv.cond.volume !== 5) {
+          const g = ctx.createGain(); g.gain.value = nv.cond.volume / 5;
+          src.connect(g); g.connect(pipAudioTarget());
+        } else src.connect(pipAudioTarget());
       nv.pointSrc = src; nv.pointSpeaking = true; nv.spokenAnything = true;
       src.onended = () => { if (nv.pointSrc === src) { nv.pointSrc = null; nv.pointSpeaking = false; } };
       src.start(ctx.currentTime + 0.03, tr.off, tr.dur);
@@ -1289,7 +1656,7 @@
     if (!window.speechSynthesis) { nv.pointSpeaking = false; return; }
     try {
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = "ja-JP"; u.pitch = 1.2; u.rate = 1.0; u.volume = 1;
+      u.lang = "ja-JP"; u.pitch = 1.2; u.rate = 1.0; u.volume = (nv.cond && nv.cond.playing) ? Math.min(1, nv.cond.volume / 5) : 1;
       const v = pickVoice(); if (v) u.voice = v;
       nv.pointSpeaking = true; nv.spokenAnything = true;
       u.onend = u.onerror = () => { nv.pointSpeaking = false; };
@@ -1421,7 +1788,7 @@
     ttsTouch();
     const once = key => { if (nv.spoken.has(key)) return false; nv.spoken.add(key); return true; };
     const cars = nv.cars;
-    if (nv.cond.on) { /* 車掌モード中は手動放送だけ。フェーズ放送は止める（1.15.0） */ }
+    if (nv.cond.on) { /* 車掌モード中はタブレット放送だけ。フェーズ放送は止める（1.16.0） */ }
     else if (phase === "depart" && nextName) { if (once("depart:" + k)) say(partsFor("depart", nextName, cars)); }
     else if (phase === "brake") { if (once("brake:" + k)) say(partsFor("brake", nextName, cars)); }
     else if (phase === "pfend") { if (once("pfend:" + k)) say(partsFor("pfend", nextName, cars)); }
@@ -1432,7 +1799,7 @@
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
     }
     checkPoints(loc, phase); // 地点トリガー音声（別系統。フェーズ放送と重なっても鳴る。1.14.8）
-    renderCond(loc, phase); // 車掌モード表示（1.15.0）
+    renderCond(loc, phase); // 車掌モード表示（1.16.0）
     nv.lastPhase = phase;
     nv.view = {
       typeTxt: typeEl.textContent, mode: warn ? (nv.flash ? "brakeB" : "brakeA") : pf ? "pf" : "norm",
@@ -1596,9 +1963,9 @@
     ensureDom();
     nv.stops = entry.stops;
     nv.ev = buildEvents(entry.stops);
-    nv.meta = { type: entry.type || "", bound: entry.bound || "", types: entry.types || [], bounds: entry.bounds || [], company: entry.company || "", route: entry.route || "" };
+    nv.meta = { number: entry.trainNumber || entry.unban || "", type: entry.type || "", bound: entry.bound || "", types: entry.types || [], bounds: entry.bounds || [], company: entry.company || "", route: entry.route || "" };
     nv.spoken = new Set(); nv.lastPhase = ""; nv.seg = null; nv.lastMid = 0; nv.midK = -1; nv.speaking = false; nv.coordsResolvedWithPos = false; nv.gpsWasFresh = false; nv.token++;
-    nv.setup = true; nv.ttsOff = false; nv.preloadAbort = false; nv.cond = { on: false, idx: 0, mode: "tadaima", manual: false, builtFor: null, shownIdx: -1 }; nv.lastLoc = null;
+    nv.setup = true; nv.ttsOff = false; nv.preloadAbort = false; nv.cond = condInit(); nv.lastLoc = null;
     nv.voiceOn = lsGet(VOICE_KEY, "1") !== "0";
     nv.cars = entry.cars ? String(entry.cars) : (lsGet(CAR_KEY, "") || (window.__cars||""));
     document.getElementById("tnNo").textContent = entry.trainNumber || (entry.unban ? `運番${entry.unban}` : "");
@@ -1622,7 +1989,7 @@
     cancelSpeech(); stopPointSpeech(); ttsStop();
     nv.setup = false; nv.preloadAbort = true;
     const stEl = document.getElementById("tnStart"); if (stEl) stEl.classList.remove("show");
-    nv.cond.on = false;
+    if (nv.cond) { condStopPlayback(false); nv.cond.on = false; }
     const ov = document.getElementById("tnOverlay"); if (ov) ov.classList.remove("show", "brake", "platform", "cond");
     stopGps(); clearInterval(nv.flashTimer); nv.token++; simSetOn(false); closePip();
     try { nv.wake && nv.wake.release(); nv.wake = null; } catch (e) {}
@@ -1630,5 +1997,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate };
 })();
