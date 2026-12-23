@@ -4,7 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.0 -->
+<!-- version: 1.3.1 -->
+<!-- 1.3.1: 次駅の座標候補が100km以上離れている時は、同名の遠方駅を掴んだとみなして
+     残り距離を未計算（null）にする（以前は巨大な remainM が入り、Worker の検証
+     bad_remain で保存全体が失敗した。Worker 1.8.1 でも範囲外は null 化して警告を
+     返すようにしたので、保存が止まることはない）。保存失敗・警告の表示も、
+     どのポイントの何が悪いか分かる形にした。 -->
 <!-- 1.3.0: 地図にピンを打ったら、その周辺を通る路線の会社だけを会社プルダウンに
      表示する（HeartRails の周辺駅を station / route マスタに当てて判定。判定できない
      時や「全会社を表示」チェック時は従来どおり全会社）。路線は会社で絞り込み
@@ -545,8 +550,15 @@ $("btnAdd").onclick = async () => {
     if (cands.length) {
       // 地点に一番近い候補を次駅とみなす（同名駅対策）
       const c = cands.reduce((b, x) => distM(pin, x) < distM(pin, b) ? x : b, cands[0]);
-      remainM = Math.round(distM(pin, c));
-      note = `次駅まで約${remainM}m`;
+      const d = Math.round(distM(pin, c));
+      if (d > 100000) {
+        // 100km以上離れた候補しか無い＝同名の遠方駅を掴んだ可能性が高い。
+        // 巨大な remainM を入れると保存検証で弾かれるので未計算にする（1.3.1）
+        note = `次駅「${toStation}」の座標候補が${Math.round(d / 1000)}km先しか無かったので、残り距離は再生側で計算します`;
+      } else {
+        remainM = d;
+        note = `次駅まで約${remainM}m`;
+      }
     } else note = "次駅の座標が取れなかったので、残り距離は再生側で計算します";
   } catch (e) { note = "次駅の座標取得に失敗（残り距離は再生側で計算します）"; }
   const p = {
@@ -597,11 +609,28 @@ $("btnSave").onclick = async () => {
       body: JSON.stringify({ points }),
     });
     const d = await r.json().catch(() => null);
+    // 検証エラーの詳細を「何件目のどのポイントの何が悪いか」に直す（1.3.1）
+    const reasonJa = {
+      bad_point: "ポイントの形式が不正", bad_id: "IDが無い／重複",
+      bad_segment: "路線・手前駅・次駅が未入力か手前駅＝次駅",
+      bad_latlon: "地点の座標が不正", bad_remain: "残り距離が範囲外",
+      no_audio: "読み上げ文も音声ファイルも無い", bad_audio_url: "音声URLが不正",
+      remain_cleared: "残り距離が範囲外だったので未計算にして保存（再生側で計算）",
+    };
+    const fmtDetail = x => {
+      const p = points[x.index] || x;
+      const seg = [x.route || p.route, (x.fromStation || p.fromStation) && (x.toStation || p.toStation)
+        ? `${x.fromStation || p.fromStation}→${x.toStation || p.toStation}` : ""].filter(Boolean).join(" ");
+      return `${x.index + 1}件目${seg ? `（${seg}）` : ""}: ${reasonJa[x.reason] || x.reason}`;
+    };
     if (!r.ok || (d && d.ok === false)) {
       const er = (d && d.error) || {};
-      throw new Error((er.message || ("HTTP " + r.status)) + (er.details ? " " + JSON.stringify(er.details).slice(0, 300) : ""));
+      const det = Array.isArray(er.details) ? er.details.map(fmtDetail).join("／") : "";
+      throw new Error((er.message || ("HTTP " + r.status)) + (det ? " ― " + det : ""));
     }
-    $("saveMsg").innerHTML = `<span class="ok">保存しました（${points.length}件${d && d.unchanged ? "・変更なし" : ""}）</span>`;
+    const warn = d && Array.isArray(d.warnings) && d.warnings.length
+      ? `<br><span class="ngt">注意: ${esc(d.warnings.map(fmtDetail).join("／"))}</span>` : "";
+    $("saveMsg").innerHTML = `<span class="ok">保存しました（${points.length}件${d && d.unchanged ? "・変更なし" : ""}）</span>${warn}`;
   } catch (e) {
     $("saveMsg").innerHTML = `<span class="ngt">保存失敗: ${esc(e.message)}</span>`;
   } finally { $("btnSave").disabled = false; }
