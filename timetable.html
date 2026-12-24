@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
-<!-- version: 1.8.51 -->
+<!-- version: 1.8.52 -->
+<!-- 1.8.52: trainnavi.js 1.16.20・timetable.js 1.22.2（列車の詳細の Train Navi の下に車掌タブレットボタン） -->
 <!-- 1.8.51: trainnavi.js 1.16.19（車掌モードは無音をフル再生） -->
 <!-- 1.8.48: trainnavi.js 1.16.16（内蔵音声のみの場面は車掌一覧に出さない） -->
 <!-- 1.8.47: trainnavi.js 1.16.15（地点放送1個の区間は到着前のみ、発車後を出さない） -->
@@ -147,6 +148,7 @@
     background: #2e7d32; color: #fff; font-size: 14px; font-weight: bold; cursor: pointer;
   }
   .tt-staff-btn.tt-navi-btn { background: #1565c0; }
+  .tt-staff-btn.tt-cond-btn { background: #ad1457; }
   .tt-staff-overlay {
     display: none; position: fixed; inset: 0; z-index: 10000; background: #fff;
     flex-direction: column;
@@ -487,7 +489,7 @@
 <script>checkLogin();</script>
 <script src="dayrule.js?v=1.1.0"></script>
 <script src="diagram_static.js?v=1.4.0"></script>
-<script src="timetable.js?v=1.22.1"></script>
-<script src="trainnavi.js?v=1.16.19"></script>
+<script src="timetable.js?v=1.22.2"></script>
+<script src="trainnavi.js?v=1.16.20"></script>
 </body>
 </html>

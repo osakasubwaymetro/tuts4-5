@@ -1,4 +1,10 @@
-// trainnavi.js v1.16.19
+// trainnavi.js v1.16.20
+// 1.16.20: 走行位置図（列車の詳細）の Train Navi ボタンの下に「車掌タブレット」
+//        ボタンを追加（ユーザー指示）。押すと開始画面（音声URL入力）を飛ばして
+//        その列車で直接車掌モードを開く。表示条件は従来の車掌ボタンと同じで、
+//        自列車で流せる地点放送が1個以上ある時だけ（判定は地点データ取得後の
+//        非同期なので、詳細を開いた直後は非表示→判定できたら表示）。
+//        Train Navi 内の車掌ボタンは従来どおり残す。
 // 1.16.19: 車掌モードの無音をフル再生（ユーザー指示）。1.16.18では頭の
 //        無音を最大0.25秒・末尾の無音を最大0.8秒まで残してそれ以上を
 //        削っていたが、上限をやめて区間 [from, to) の頭・末尾の無音も
@@ -306,7 +312,7 @@
   const TTS_KEY = "tuts4_navi_ttsurl";
   const TTS_DEFAULT_URL = "https://desktop-cts1ihv.tail6b4aa7.ts.net"; // 初期値（保存済みの値が無い時だけ）
   const POINTS_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-points.json"; // 地点トリガー音声（運営登録）
-  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "", pointSpeaking: false, pointSrc: null, pointTok: 0, cond: null };
+  const nv = { stops: null, ev: null, timer: null, voiceOn: true, cars: "", spoken: new Set(), audio: null, lastPhase: "", flash: false, flashTimer: null, watchId: null, pos: null, speed: 0, fixAt: 0, acc: 9999, seg: null, src: "time", sim: { on: false, run: false, k: 0, mode: "stop", D: 0, v: 0, dwell: 0, mult: 1, t: 0, kmh: 72, timer: null }, speaking: false, lastMid: 0, midK: -1, spokenAnything: false, token: 0, setup: false, ttsOff: false, preloadAbort: false, zeroSince: 0, stopMinV: null, points: [], pointArmed: new Set(), pointPending: [], pointAudio: new Map(), gpsWasFresh: false, pointTimer: null, pointLoading: false, pointSeen: new Set(), pointFresh: new Set(), pointsLoaded: false, pointSig: "", pointSpeaking: false, pointSrc: null, pointTok: 0, cond: null, condWanted: false };
 
   function esc(s) { return typeof escapeHtmlTT === "function" ? escapeHtmlTT(s) : String(s || ""); }
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -2384,7 +2390,7 @@
     nv.pointLoading = true;
     try {
       const r = await fetch(POINTS_URL, { cache: "no-store" });
-      if (!r.ok) { if (manual) nv.pointLog = "再読込失敗 HTTP " + r.status; return; }
+      if (!r.ok) { if (manual) nv.pointLog = "再読込失敗 HTTP " + r.status; if (nv.token === token) nv.condWanted = false; return; }
       const d = await r.json();
       if (nv.token !== token || !nv.stops) return;
       const next = (Array.isArray(d.points) ? d.points : [])
@@ -2400,6 +2406,9 @@
       nv.pointSig = sig;
       nv.pointsLoaded = true;
       updateCondBtn(); // 地点放送の有無で車掌ボタンの表示を切り替える（1.16.3）
+      // 「車掌タブレット」ボタンから開いた時は、地点データが揃った時点で
+      // 車掌モードへ入る（1.16.20。流せる地点放送が無ければ入らない）
+      if (nv.condWanted) { nv.condWanted = false; if (condHasPoints()) setConductor(true); }
       if (nv.cond && nv.cond.on) { nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase); }
       // 保留分は新しい登録内容（音声・地点）に差し替え、消えたポイントの保留は捨てる
       nv.pointPending = nv.pointPending.flatMap(x => {
@@ -2423,7 +2432,7 @@
       });
       ttsPump(); // 読み上げ文の先行生成
       tick(); // 新規ポイントが現在区間なら、すぐ判定に回す
-    } catch (e) { if (manual) nv.pointLog = "再読込失敗: " + (e && e.message); /* 取れなければ前のポイントで通常運転 */ }
+    } catch (e) { if (manual) nv.pointLog = "再読込失敗: " + (e && e.message); if (nv.token === token) nv.condWanted = false; /* 取れなければ前のポイントで通常運転 */ }
     finally { nv.pointLoading = false; }
   }
   // Google ドライブの共有リンクは閲覧ページ（HTML）が返って音声として読めないため、
@@ -2530,7 +2539,7 @@
     const k = loc.k;
     // 車掌モード中、車掌放送に割り当てた地点放送は地点で自動再生しない（1.16.3。二重再生防止。
     // 車掌画面でタップして鳴らす。中間分など割り当てのない地点放送は従来どおり自動再生）
-    const condAssigned = (nv.cond && nv.cond.on) ? condAssignedPointKeys() : null;
+    const condAssigned = ((nv.cond && nv.cond.on) || nv.condWanted) ? condAssignedPointKeys() : null;
     // 区間が変わったら、前の区間の保留は捨てる
     nv.pointPending = nv.pointPending.filter(x => x.k === k && !(condAssigned && condAssigned.has(x.key)));
     for (const p of nv.points) {
@@ -2622,7 +2631,7 @@
     ttsTouch();
     const once = key => { if (nv.spoken.has(key)) return false; nv.spoken.add(key); return true; };
     const cars = nv.cars;
-    if (nv.cond.on) { /* 車掌モード中はタブレット放送だけ。フェーズ放送は止める（1.16.0） */ }
+    if (nv.cond.on || nv.condWanted) { /* 車掌モード中（開く直前含む）はタブレット放送だけ。フェーズ放送は止める（1.16.0） */ }
     else if (phase === "depart" && nextName) { if (once("depart:" + k)) say(partsFor("depart", nextName, cars)); }
     else if (phase === "brake") { if (once("brake:" + k)) say(partsFor("brake", nextName, cars)); }
     else if (phase === "pfend") { if (once("pfend:" + k)) say(partsFor("pfend", nextName, cars)); }
@@ -2792,9 +2801,12 @@
   }
 
   // ---------- 開閉 ----------
-  function open(entry) {
+  function open(entry, opts) {
     if (!entry || !entry.stops || !entry.stops.length) return;
     ensureDom();
+    // 「車掌タブレット」ボタンから開く時は開始画面を飛ばし、地点データが
+    // 揃い次第 車掌モードへ入る（1.16.20）
+    nv.condWanted = !!(opts && opts.conductor);
     nv.stops = entry.stops;
     nv.ev = buildEvents(entry.stops);
     nv.meta = { number: entry.trainNumber || entry.unban || "", type: entry.type || "", bound: entry.bound || "", types: entry.types || [], bounds: entry.bounds || [], company: entry.company || "", route: entry.route || "" };
@@ -2818,14 +2830,14 @@
     });
     nv.curK = 0; nv.startK = startFloor(); ttsStart(); renderBtns();
     clearInterval(nv.timer); nv.timer = null;
-    showStart();
+    if (nv.condWanted) enterNavi(); else showStart();
     try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then(l => { nv.wake = l; }).catch(() => {}); } catch (e) {}
   }
   function closeNavi() {
     clearInterval(nv.timer); nv.timer = null;
     clearInterval(nv.pointTimer); nv.pointTimer = null;
     cancelSpeech(); stopPointSpeech(); ttsStop();
-    nv.setup = false; nv.preloadAbort = true;
+    nv.setup = false; nv.preloadAbort = true; nv.condWanted = false;
     const stEl = document.getElementById("tnStart"); if (stEl) stEl.classList.remove("show");
     if (nv.cond) { condStopPlayback(false); nv.cond.on = false; }
     const ov = document.getElementById("tnOverlay"); if (ov) ov.classList.remove("show", "brake", "platform", "cond");
@@ -2834,6 +2846,46 @@
     nv.stops = null;
   }
 
+  // 列車の詳細（走行位置図・時刻表）に出す「車掌タブレット」ボタンの表示判定（1.16.20）。
+  // 表示条件は Train Navi 内の車掌ボタンと同じ「自列車で流せる地点放送が1個以上」。
+  // 地点データの取得が要るので非同期で、詳細を開いた直後は非表示→判定できたら表示する。
+  // 取得結果は15秒だけ使い回す（詳細を何度も開いても毎回取りに行かない）。
+  let condCheckCache = { at: 0, data: null, promise: null };
+  function fetchPointsData() {
+    const now = Date.now();
+    if (condCheckCache.data && now - condCheckCache.at < 15000) return Promise.resolve(condCheckCache.data);
+    if (condCheckCache.promise) return condCheckCache.promise;
+    condCheckCache.promise = fetch(POINTS_URL, { cache: "no-store" })
+      .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(d => { condCheckCache = { at: Date.now(), data: d, promise: null }; return d; })
+      .catch(e => { condCheckCache.promise = null; throw e; });
+    return condCheckCache.promise;
+  }
+  function condAvailableFor(entry) {
+    if (!entry || !entry.stops || !entry.stops.length) return Promise.resolve(false);
+    return fetchPointsData().then(d => {
+      const meta = { number: entry.trainNumber || entry.unban || "", type: entry.type || "", bound: entry.bound || "", types: entry.types || [], bounds: entry.bounds || [], company: entry.company || "", route: entry.route || "" };
+      // pointSegIndex / pointCondOk は nv.ev / nv.stops / nv.meta を見るので、
+      // 同期判定の間だけ差し替えて、終わったら必ず戻す
+      const prevEv = nv.ev, prevStops = nv.stops, prevMeta = nv.meta;
+      nv.ev = buildEvents(entry.stops); nv.stops = entry.stops; nv.meta = meta;
+      try {
+        return (Array.isArray(d.points) ? d.points : []).some(p =>
+          p && p.enabled !== false &&
+          (p.text || p.textJa || p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl) &&
+          pointRouteOk(p, meta) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
+      } finally {
+        nv.ev = prevEv; nv.stops = prevStops; nv.meta = prevMeta;
+      }
+    }).catch(() => false);
+  }
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel, _normGain: normGain, _condRange: condRange };
+  window.ttShowConductor = function (idx) { open(ttTrainDetailRegistry[idx], { conductor: true }); };
+  window.ttCheckConductor = function (idx) {
+    condAvailableFor(ttTrainDetailRegistry[idx]).then(ok => {
+      const b = document.getElementById("ttCondBtn");
+      if (b && ok && Number(b.dataset.idx) === idx) b.style.display = "";
+    });
+  };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel, _normGain: normGain, _condRange: condRange, _condAvailableFor: condAvailableFor };
 })();

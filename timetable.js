@@ -1,5 +1,8 @@
 // timetable.js
-// version: 1.22.1
+// version: 1.22.2
+// 1.22.2: 列車の詳細の Train Navi ボタンの下に「車掌タブレット」ボタンを追加
+//         （trainnavi.js 1.16.20）。自列車で流せる地点放送がある時だけ表示し、
+//         押すとその列車で直接車掌モードを開く。走行位置図・時刻表の両方で共通。
 // 1.22.1: Train Navi の entry に会社・路線を追加（地点トリガー音声の絞り込み用。trainnavi.js 1.14.0）
 // 1.22.0: 同名路線の全会社を合体表示。routeList が複数会社のダイヤを合体して返す時（merged）は会社で絞らず路線だけで絞る。シートは会社込みで引く
 // 1.21.0: 臨時列車が別ファイル(extras)になるのに対応。routeList に upcoming を渡し、昨日以降に運転日がある臨時列車を足す（取れなければ従来どおり）
@@ -791,12 +794,15 @@ function ttShowTrainDetail(idx) {
   document.getElementById("ttTrainDetailBody").innerHTML = `
     <button type="button" class="tt-staff-btn" onclick="ttShowStaff(${idx})">📋 スタフ表示</button>
     ${typeof ttShowNavi === "function" ? `<button type="button" class="tt-staff-btn tt-navi-btn" onclick="ttShowNavi(${idx})">🚃 Train Navi表示</button>` : ""}
+    ${typeof ttShowConductor === "function" ? `<button type="button" class="tt-staff-btn tt-cond-btn" id="ttCondBtn" data-idx="${idx}" style="display:none" onclick="ttShowConductor(${idx})">🎤 車掌タブレット</button>` : ""}
     <table class="tt-detail-table">
       <tr><th>駅名</th><th>到着時刻</th></tr>
       ${rowsHTML}
     </table>
   `;
   document.getElementById("ttTrainDetailOverlay").classList.add("show");
+  // 車掌タブレットボタンは、自列車で流せる地点放送がある時だけ出す（判定は非同期）
+  if (typeof ttCheckConductor === "function") ttCheckConductor(idx);
 }
 
 // ===== スタフ表示（乗務員用の運転時刻表風の画面） =====
