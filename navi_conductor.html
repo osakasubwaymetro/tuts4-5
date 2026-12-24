@@ -4,7 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.2.0 -->
+<!-- version: 1.3.0 -->
+<!-- 1.3.0: スポット放送まわりの仕様変更（ユーザー要望、trainnavi.js 1.16.9）。
+     区間音声の入力は 日本語・英語・中国語・韓国語（本編）、乗換日本語・
+     乗換英語・乗換中国語・乗換韓国語、初期設定啓発（スポット放送から選択）
+     の形にした。会社別設定カードを追加：再生順（会社ごとに並び替え）、
+     扉開扉方向案内の音声パーツ（区間ではなく会社ごとに言語別）、
+     スポット放送の内容（会社ごとに追加・編集。カテゴリは到着・発車／
+     接続案内等）。会社別設定は condConfig としてポイントと一緒に保存する。 -->
 <!-- 1.2.0: 言語別音声を自由にそれぞれ追加できるようにした（ユーザー要望）。
      日本語・英語・中国語・韓国語ごとに音声ファイルをアップロードでき
      （audioJaUrl／audioEnUrl／audioZhUrl／audioKoUrl）、各言語に再生内容の
@@ -93,7 +100,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
 <main id="app">
 <div class="card">
   <h2>車内放送（車掌モード）</h2>
-  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。音声は2通りの入れ方ができます。(1) 日本語・英語・中国語・韓国語をそれぞれ別ファイルで「言語別音声」に追加する。(2) セット音声1本を上げて「言語開始位置」に「ここからは英語／中国語／韓国語」の秒数を入れる。どちらも車掌画面の放送言語ON/OFFで、ONの言語だけ鳴ります。各言語のテキスト欄に再生内容を入れておくと、再生中にその言語の内容が車掌画面に表示されます。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
+  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。音声は2通りの入れ方ができます。(1) 日本語・英語・中国語・韓国語をそれぞれ別ファイルで「言語別音声」に追加する。(2) セット音声1本を上げて「言語開始位置」に「ここからは英語／中国語／韓国語」の秒数を入れる。どちらも車掌画面の放送言語ON/OFFで、ONの言語だけ鳴ります。各言語のテキスト欄に再生内容を入れておくと、再生中にその言語の内容が車掌画面に表示されます。区間音声は本編（日本語・英語・中国語・韓国語）に加えて乗換（乗換日本語・乗換英語・乗換中国語・乗換韓国語）と初期設定啓発（スポット放送から選択）も付けられます。再生順・扉開案内パーツ・スポット放送の内容は「5. 会社別設定」で会社ごとに設定します。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
 </div>
 
 <div class="card">
@@ -190,6 +197,55 @@ tr.editing td{background:rgba(230,126,34,.14)}
     </div>
   </div>
   <div class="row">
+    <div style="flex:2 1 260px"><label>乗換の言語別音声とテキスト（任意。本編の次に、同じ言語の乗換が鳴ります。未登録の言語は飛ばします）</label>
+      <div class="langbox">
+        <h3>乗換日本語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="fAudioTransferJaFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferJa" type="button">乗換日本語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="audioTransferJaMsg">乗換日本語音声は未設定です</div>
+        <label>乗換日本語テキスト（再生内容）</label>
+        <textarea id="fTextTransferJa" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>乗換英語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="fAudioTransferEnFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferEn" type="button">乗換英語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="audioTransferEnMsg">乗換英語音声は未設定です</div>
+        <label>乗換英語テキスト（再生内容）</label>
+        <textarea id="fTextTransferEn" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>乗換中国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="fAudioTransferZhFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferZh" type="button">乗換中国語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="audioTransferZhMsg">乗換中国語音声は未設定です</div>
+        <label>乗換中国語テキスト（再生内容）</label>
+        <textarea id="fTextTransferZh" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>乗換韓国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="fAudioTransferKoFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferKo" type="button">乗換韓国語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="audioTransferKoMsg">乗換韓国語音声は未設定です</div>
+        <label>乗換韓国語テキスト（再生内容）</label>
+        <textarea id="fTextTransferKo" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
+      </div>
+    </div>
+  </div>
+  <div class="row">
+    <div style="flex:2 1 260px"><label>初期設定啓発（任意。会社別スポット放送から選ぶと、扉開案内の次に同じ言語で鳴ります。スポットの追加は下の「5. 会社別設定」で）</label>
+      <div class="condbox" id="fSpotIds"><span class="mut">会社を選ぶと、その会社のスポット放送が出ます</span></div>
+    </div>
+  </div>
+  <div class="row">
     <div style="flex:2 1 260px"><label>言語開始位置（秒。セット音声の「ここからは英語／中国語／韓国語」の位置。空欄の言語は区間なし。全部空欄なら分割なし＝常に最後まで再生。新しい音声ファイルを上げると外れます）</label>
       <div class="row" style="align-items:center">
         <div style="flex:1 1 220px"><audio id="fAudioPreview" controls preload="metadata" style="width:100%;display:none"></audio></div>
@@ -235,6 +291,158 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div class="mut" id="saveMsg"></div>
   </div>
 </div>
+
+<div class="card">
+  <h2>5. 会社別設定（再生順・扉開案内パーツ・スポット放送）</h2>
+  <div class="mut">会社ごとに、再生順・扉開扉方向案内の音声パーツ・スポット放送の内容を設定します。ここで変えた内容は「4. ポイント一覧」の「保存する」でポイントと一緒に保存されます（保存するまで反映されません）。再生順の既定は JR西日本式（言語ごとに 本編→乗換→扉開案内→初期設定啓発 を日本語・英語・中国語・韓国語の順、その後に追加スポット放送）です。</div>
+  <div class="row">
+    <div><label>会社</label><select id="cfgCompany" style="width:100%"><option value="">（会社を選んでください）</option></select></div>
+    <div class="mut" id="cfgMsg" style="flex:2 1 260px"></div>
+  </div>
+  <h2 style="margin-top:14px">再生順</h2>
+  <div class="mut">↑↓で並び替えます。放送言語がOFFの言語・未登録のパーツは飛ばして鳴ります。追加スポット放送はこの順番の後に、追加スポットの言語設定で流します。</div>
+  <div id="cfgOrder" style="margin-top:6px"></div>
+  <div class="row" style="margin-top:6px"><div style="flex:0 0 auto"><button class="sub" id="btnCfgOrderReset" type="button">既定順（JR西日本式）に戻す</button></div></div>
+  <h2 style="margin-top:14px">扉開扉方向案内の音声パーツ（会社ごと・言語別）</h2>
+  <div class="mut">区間ごとではなく、会社ごとに「日本語はこれ、英語はこれ」と設定します。車掌画面の扉開（左／右）に応じて鳴ります。未登録の言語は飛ばします。</div>
+  
+      <div class="langbox">
+        <h3>左扉開・日本語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorLeftJaFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftJa" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorLeftJaMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorLeftJaText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>左扉開・英語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorLeftEnFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftEn" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorLeftEnMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorLeftEnText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>左扉開・中国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorLeftZhFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftZh" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorLeftZhMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorLeftZhText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>左扉開・韓国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorLeftKoFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftKo" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorLeftKoMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorLeftKoText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>右扉開・日本語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorRightJaFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightJa" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorRightJaMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorRightJaText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>右扉開・英語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorRightEnFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightEn" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorRightEnMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorRightEnText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>右扉開・中国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorRightZhFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightZh" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorRightZhMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorRightZhText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>右扉開・韓国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgDoorRightKoFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightKo" type="button">アップロード</button></div>
+        </div>
+        <div class="mut" id="cfgDoorRightKoMsg">未設定です</div>
+        <label>テキスト（再生内容）</label>
+        <textarea id="cfgDoorRightKoText" placeholder="例: お出口は左側です"></textarea>
+      </div>
+  <h2 style="margin-top:14px">スポット放送（会社ごと）</h2>
+  <div class="mut">この会社で使うスポット放送の内容です。カテゴリは「到着・発車」（扉開案内・ドアの手動扱い・半自動ドア発車・段差注意喚起・半自動扉開案内など）と「接続案内等」です。内蔵スポットと同じ名前で登録すると、内蔵の代わりにこちらが鳴ります。区間の初期設定啓発もここから選びます。</div>
+  <div class="scroll"><table id="cfgSpotTbl"></table></div>
+  <div class="row">
+    <div><label>スポット名</label><input id="cfgSpotName" autocomplete="off" placeholder="例: 初期設定啓発" style="width:100%"></div>
+    <div><label>カテゴリ</label><select id="cfgSpotTab" style="width:100%">
+      <option value="arrdep">到着・発車</option>
+      <option value="conn">接続案内等</option>
+    </select></div>
+  </div>
+  
+      <div class="langbox">
+        <h3>日本語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgSpotJaFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotJa" type="button">日本語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="cfgSpotJaMsg">日本語音声は未設定です</div>
+        <label>日本語テキスト（再生内容）</label>
+        <textarea id="cfgSpotJaText"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>英語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgSpotEnFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotEn" type="button">英語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="cfgSpotEnMsg">英語音声は未設定です</div>
+        <label>英語テキスト（再生内容）</label>
+        <textarea id="cfgSpotEnText"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>中国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgSpotZhFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotZh" type="button">中国語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="cfgSpotZhMsg">中国語音声は未設定です</div>
+        <label>中国語テキスト（再生内容）</label>
+        <textarea id="cfgSpotZhText"></textarea>
+      </div>
+      <div class="langbox">
+        <h3>韓国語</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input id="cfgSpotKoFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotKo" type="button">韓国語音声をアップロード</button></div>
+        </div>
+        <div class="mut" id="cfgSpotKoMsg">韓国語音声は未設定です</div>
+        <label>韓国語テキスト（再生内容）</label>
+        <textarea id="cfgSpotKoText"></textarea>
+      </div>
+  <div id="cfgSpotModeMsg" class="modeNew" style="border-radius:6px;padding:6px 9px;margin-top:8px;font-size:13px">新規スポット登録中</div>
+  <div class="row" style="margin-top:8px">
+    <div style="flex:0 0 auto"><button id="btnCfgSpotAdd" type="button">この内容でスポットを追加（新規）</button> <button class="sub" id="btnCfgSpotClear" type="button">入力をクリア（新規）</button></div>
+    <div class="mut" id="cfgSpotMsg"></div>
+  </div>
+</div>
 </main>
 <div id="gate" hidden>このページは運営アカウント専用です。</div>
 
@@ -258,6 +466,23 @@ let editingId = null;   // 編集中のポイントID（null なら新規追加�
 let formAudioUrl = "";  // フォームに設定中の音声URL（アップロード済み or 既存ポイントのもの）
 const LANGS = [["ja", "Ja", "日本語"], ["en", "En", "英語"], ["zh", "Zh", "中国語"], ["ko", "Ko", "韓国語"]];
 let formLangAudioUrl = { ja: "", en: "", zh: "", ko: "" }; // 言語別音声URL（1.2.0）
+let formTransferAudioUrl = { ja: "", en: "", zh: "", ko: "" }; // 乗換の言語別音声URL（1.3.0）
+let selSpotIds = []; // 初期設定啓発として選んだスポットID（1.3.0）
+let condConfig = { companies: {} }; // 会社別設定（再生順・扉パーツ・スポット。1.3.0）
+let cfgSpotEditingId = null;
+let cfgDoorAudioUrl = { left: { ja: "", en: "", zh: "", ko: "" }, right: { ja: "", en: "", zh: "", ko: "" } };
+let cfgSpotAudioUrl = { ja: "", en: "", zh: "", ko: "" };
+const ORDER_TOKENS = LANGS.flatMap(([lang, , name]) => [
+  [lang, name], ["transfer:" + lang, "乗換" + name],
+  ["door:" + lang, "扉開案内" + name], ["spot:" + lang, "初期設定啓発" + name],
+]);
+const ORDER_DEFAULT = ORDER_TOKENS.map(([t]) => t);
+const BUILTIN_SPOTS = [
+  ["left", "arrdep", "左扉開案内"], ["right", "arrdep", "右扉開案内"],
+  ["manual", "arrdep", "ドアの手動扱い"], ["semiDep", "arrdep", "半自動ドア発車"],
+  ["step", "arrdep", "段差注意喚起"], ["semiOpen", "arrdep", "半自動扉開案内"],
+  ["transfer", "conn", "乗り換え案内"], ["delay", "conn", "遅延案内"], ["crowd", "conn", "混雑案内"],
+];
 let companyRoutes = new Map(); // 会社 -> 路線一覧（manifest + routeマスタ）
 let routeCompanies = new Map(); // 路線 -> 会社一覧（manifest + routeマスタ）
 let routeStations = new Map();  // 路線 -> 駅一覧（stationマスタ、駅順）
@@ -481,7 +706,7 @@ function renderList() {
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>`).join("")}${LANGS.filter(([k, cap]) => p["text" + cap]).map(([k, cap, label]) => `<br><span class="mut">${label}テキスト: ${esc(p["text" + cap])}</span>`).join("")}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>`).join("")}${LANGS.filter(([k, cap]) => p["text" + cap]).map(([k, cap, label]) => `<br><span class="mut">${label}テキスト: ${esc(p["text" + cap])}</span>`).join("")}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}: ${esc(p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap])}</span>`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap">${(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button> ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
@@ -605,6 +830,32 @@ for (const [lang, cap, name] of LANGS) {
     finally { $("btnUpload" + cap).disabled = false; }
   };
 }
+/* 乗換の言語別音声（1.3.0） */
+function setTransferAudio(lang, url, label) {
+  const [, cap, name] = LANGS.find(([k]) => k === lang);
+  formTransferAudioUrl[lang] = url || "";
+  $("audioTransfer" + cap + "Msg").innerHTML = formTransferAudioUrl[lang]
+    ? `<span class="ok">設定中:</span> ${esc(label || formTransferAudioUrl[lang])} <button class="sm sub" id="btnAudioTransfer${cap}Clear" type="button">外す</button>`
+    : `乗換${name}音声は未設定です`;
+  const b = $("btnAudioTransfer" + cap + "Clear");
+  if (b) b.onclick = () => { $("fAudioTransfer" + cap + "File").value = ""; setTransferAudio(lang, ""); };
+}
+async function uploadTransferAudioFile(lang) {
+  const [, cap, name] = LANGS.find(([k]) => k === lang);
+  const f = $("fAudioTransfer" + cap + "File").files && $("fAudioTransfer" + cap + "File").files[0];
+  const d = await uploadFileToWorker(f);
+  setTransferAudio(lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB${d.unchanged ? "・保存済み" : ""}）`);
+  return d.url;
+}
+for (const [lang, cap, name] of LANGS) {
+  $("btnUploadTransfer" + cap).onclick = async () => {
+    $("btnUploadTransfer" + cap).disabled = true;
+    $("audioTransfer" + cap + "Msg").textContent = "アップロード中…";
+    try { await uploadTransferAudioFile(lang); }
+    catch (e) { $("audioTransfer" + cap + "Msg").innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`; }
+    finally { $("btnUploadTransfer" + cap).disabled = false; }
+  };
+}
 $("btnUpload").onclick = async () => {
   $("btnUpload").disabled = true;
   $("audioMsg").textContent = "アップロード中…";
@@ -669,7 +920,12 @@ function editPoint(id) {
     $("fAudio" + cap + "File").value = "";
     setLangAudio(lang, p["audio" + cap + "Url"] || "");
     $("fText" + cap).value = p["text" + cap] || "";
+    $("fAudioTransfer" + cap + "File").value = "";
+    setTransferAudio(lang, p["audioTransfer" + cap + "Url"] || "");
+    $("fTextTransfer" + cap).value = p["textTransfer" + cap] || "";
   }
+  selSpotIds = Array.isArray(p.spotIds) ? [...p.spotIds] : [];
+  renderSpotIdChoices();
   $("fEnabled").checked = p.enabled !== false;
   setPin(p.lat, p.lon);
   updateModeUI();
@@ -694,7 +950,12 @@ function clearForm(keepCompanyRoute) {
     $("fAudio" + cap + "File").value = "";
     setLangAudio(lang, "");
     $("fText" + cap).value = "";
+    $("fAudioTransfer" + cap + "File").value = "";
+    setTransferAudio(lang, "");
+    $("fTextTransfer" + cap).value = "";
   }
+  selSpotIds = [];
+  renderSpotIdChoices();
   $("fEnabled").checked = true;
   pin = null;
   nearbySeq++; nearby = null;
@@ -733,7 +994,17 @@ $("btnAdd").onclick = async () => {
       catch (e) { $("btnAdd").disabled = false; return msg(`${name}音声のアップロード失敗: ` + e.message); }
     }
   }
+  for (const [lang, cap, name] of LANGS) {
+    if ($("fAudioTransfer" + cap + "File").files && $("fAudioTransfer" + cap + "File").files[0]) {
+      $("formMsg").textContent = `乗換${name}音声をアップロード中…`;
+      try { await uploadTransferAudioFile(lang); }
+      catch (e) { $("btnAdd").disabled = false; return msg(`乗換${name}音声のアップロード失敗: ` + e.message); }
+    }
+  }
   const langAudio = { ...formLangAudioUrl };
+  const transferAudio = { ...formTransferAudioUrl };
+  const transferText = {};
+  for (const [lang, cap] of LANGS) transferText[lang] = $("fTextTransfer" + cap).value.trim();
   const langText = {};
   for (const [lang, cap] of LANGS) langText[lang] = $("fText" + cap).value.trim();
   if (!text && !audioUrl && !LANGS.some(([lang]) => langAudio[lang])) {
@@ -787,6 +1058,15 @@ $("btnAdd").onclick = async () => {
     ...(langText.en ? { textEn: langText.en } : {}),
     ...(langText.zh ? { textZh: langText.zh } : {}),
     ...(langText.ko ? { textKo: langText.ko } : {}),
+    ...(transferAudio.ja ? { audioTransferJaUrl: transferAudio.ja } : {}),
+    ...(transferAudio.en ? { audioTransferEnUrl: transferAudio.en } : {}),
+    ...(transferAudio.zh ? { audioTransferZhUrl: transferAudio.zh } : {}),
+    ...(transferAudio.ko ? { audioTransferKoUrl: transferAudio.ko } : {}),
+    ...(transferText.ja ? { textTransferJa: transferText.ja } : {}),
+    ...(transferText.en ? { textTransferEn: transferText.en } : {}),
+    ...(transferText.zh ? { textTransferZh: transferText.zh } : {}),
+    ...(transferText.ko ? { textTransferKo: transferText.ko } : {}),
+    ...(selSpotIds.length ? { spotIds: [...selSpotIds] } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
@@ -806,7 +1086,10 @@ async function loadPoints() {
   if (!r.ok) throw new Error("HTTP " + r.status);
   const d = await r.json();
   points = Array.isArray(d.points) ? d.points : [];
+  condConfig = (d.condConfig && typeof d.condConfig === "object" && d.condConfig.companies)
+    ? d.condConfig : { companies: {} };
   clearForm();
+  renderCfg();
   renderList();
   return d;
 }
@@ -826,7 +1109,7 @@ $("btnSave").onclick = async () => {
     const r = await fetch(WORKER_URL + "/api/navi-points", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Tuts4-Key": $("key").value },
-      body: JSON.stringify({ points }),
+      body: JSON.stringify({ points, condConfig }),
     });
     const d = await r.json().catch(() => null);
     // 検証エラーの詳細を「何件目のどのポイントの何が悪いか」に直す（1.3.1）
@@ -851,7 +1134,7 @@ $("btnSave").onclick = async () => {
     }
     const warn = d && Array.isArray(d.warnings) && d.warnings.length
       ? `<br><span class="ngt">注意: ${esc(d.warnings.map(fmtDetail).join("／"))}</span>` : "";
-    $("saveMsg").innerHTML = `<span class="ok">保存しました（${points.length}件${d && d.unchanged ? "・変更なし" : ""}）</span>${warn}`;
+    $("saveMsg").innerHTML = `<span class="ok">保存しました（${points.length}件＋会社別設定${d && d.unchanged ? "・変更なし" : ""}）</span>${warn}`;
   } catch (e) {
     $("saveMsg").innerHTML = `<span class="ngt">保存失敗: ${esc(e.message)}</span>`;
   } finally { $("btnSave").disabled = false; }
@@ -922,6 +1205,7 @@ function resetDependents() {
 }
 $("fCompany").addEventListener("change", () => {
   const company = $("fCompany").value;
+  renderSpotIdChoices();
   const cur = $("fRoute").value;
   const keep = routesFor(company).includes(cur) ? cur : "";
   fillSelect($("fRoute"), routesFor(company), "（路線を選んでください）", keep);
@@ -997,8 +1281,279 @@ async function loadCandidates() {
   if (bo.size) routeBounds = bo;
 
   refreshCompanyRoute();
+  renderCfg();
   if (pin) updateNearby(); // マスタが揃ってから周辺判定をやり直す
 }
+
+
+/* ---------- 会社別設定（1.3.0） ----------
+   condConfig.companies[会社] = { order, door:{left:{ja:{audioUrl,text}}}, spots:[...] }
+   保存はポイントと一緒（btnSave）。ここでの編集は保存するまで反映されない。 */
+function cfgCompanyName() { return $("cfgCompany").value; }
+function cfgOf(company) {
+  if (!condConfig.companies) condConfig.companies = {};
+  if (!condConfig.companies[company]) condConfig.companies[company] = {};
+  return condConfig.companies[company];
+}
+function companySpots(company) {
+  const c = condConfig.companies && condConfig.companies[company];
+  return c && Array.isArray(c.spots) ? c.spots : [];
+}
+/* 区間フォームの初期設定啓発の選択肢（会社別スポット＋内蔵） */
+function renderSpotIdChoices() {
+  const box = $("fSpotIds");
+  const company = $("fCompany").value;
+  if (!company) { box.innerHTML = `<span class="mut">会社を選ぶと、その会社のスポット放送が出ます</span>`; return; }
+  const comp = companySpots(company).map(sp => [sp.id, sp.name || sp.id]);
+  const ids = new Set(comp.map(([id]) => id));
+  const all = [...comp, ...BUILTIN_SPOTS.filter(([id]) => !ids.has(id)).map(([id, , name]) => [id, name + "（内蔵）"])];
+  const extras = selSpotIds.filter(id => !all.some(([x]) => x === id));
+  box.innerHTML = [...all, ...extras.map(id => [id, id + "（未登録）"])].map(([id, name]) =>
+    `<label class="condchip"><input type="checkbox" value="${esc(id)}"${selSpotIds.includes(id) ? " checked" : ""}>${esc(name)}</label>`).join("");
+  box.querySelectorAll("input[type=checkbox]").forEach(cb => cb.addEventListener("change", () => {
+    selSpotIds = [...box.querySelectorAll("input:checked")].map(x => x.value);
+  }));
+}
+function renderCfgOrder() {
+  const company = cfgCompanyName();
+  const box = $("cfgOrder");
+  if (!company) { box.innerHTML = `<span class="mut">会社を選んでください</span>`; return; }
+  const cfg = cfgOf(company);
+  let order = Array.isArray(cfg.order) ? cfg.order.filter(t => ORDER_DEFAULT.includes(t)) : [];
+  if (!order.length) order = [...ORDER_DEFAULT];
+  cfg.order = order;
+  const labelOf = t => (ORDER_TOKENS.find(([x]) => x === t) || [t, t])[1];
+  box.innerHTML = order.map((t, i) =>
+    `<div class="row" style="align-items:center;margin:2px 0">
+       <div style="flex:0 0 2em">${i + 1}</div>
+       <div style="flex:1 1 160px">${esc(labelOf(t))}</div>
+       <div style="flex:0 0 auto"><button class="sub sm" type="button" data-order-up="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
+       <button class="sub sm" type="button" data-order-down="${i}" ${i === order.length - 1 ? "disabled" : ""}>↓</button></div>
+     </div>`).join("");
+  box.querySelectorAll("[data-order-up]").forEach(b => b.onclick = () => {
+    const i = Number(b.dataset.orderUp);
+    [order[i - 1], order[i]] = [order[i], order[i - 1]];
+    renderCfgOrder();
+  });
+  box.querySelectorAll("[data-order-down]").forEach(b => b.onclick = () => {
+    const i = Number(b.dataset.orderDown);
+    [order[i + 1], order[i]] = [order[i], order[i + 1]];
+    renderCfgOrder();
+  });
+}
+$("btnCfgOrderReset").onclick = () => {
+  const company = cfgCompanyName();
+  if (!company) return;
+  cfgOf(company).order = [...ORDER_DEFAULT];
+  renderCfgOrder();
+  $("cfgMsg").textContent = "既定順に戻しました（保存するまで反映されません）";
+};
+/* 扉パーツのフォーム <-> condConfig */
+function setCfgDoorAudio(side, lang, url, label) {
+  const Side = side === "left" ? "Left" : "Right";
+  const [, cap, name] = LANGS.find(([k]) => k === lang);
+  cfgDoorAudioUrl[side][lang] = url || "";
+  $("cfgDoor" + Side + cap + "Msg").innerHTML = url
+    ? `<span class="ok">設定中:</span> ${esc(label || url)} <button class="sm sub" id="btnCfgDoor${Side}${cap}Clear" type="button">外す</button>`
+    : "未設定です";
+  const b = $("btnCfgDoor" + Side + cap + "Clear");
+  if (b) b.onclick = () => { $("cfgDoor" + Side + cap + "File").value = ""; setCfgDoorAudio(side, lang, ""); syncCfgDoor(); };
+}
+function syncCfgDoor() {
+  const company = cfgCompanyName();
+  if (!company) return;
+  const cfg = cfgOf(company);
+  const door = {};
+  for (const side of ["left", "right"]) {
+    const Side = side === "left" ? "Left" : "Right";
+    door[side] = {};
+    for (const [lang, cap] of LANGS) {
+      const audioUrl = cfgDoorAudioUrl[side][lang];
+      const text = $("cfgDoor" + Side + cap + "Text").value.trim();
+      if (audioUrl || text) door[side][lang] = { ...(audioUrl ? { audioUrl } : {}), ...(text ? { text } : {}) };
+    }
+    if (!Object.keys(door[side]).length) delete door[side];
+  }
+  if (Object.keys(door).length) cfg.door = door; else delete cfg.door;
+}
+function renderCfgDoor() {
+  const company = cfgCompanyName();
+  const cfg = company ? cfgOf(company) : {};
+  for (const side of ["left", "right"]) {
+    const Side = side === "left" ? "Left" : "Right";
+    for (const [lang, cap] of LANGS) {
+      const part = cfg.door && cfg.door[side] && cfg.door[side][lang];
+      $("cfgDoor" + Side + cap + "File").value = "";
+      setCfgDoorAudio(side, lang, part && part.audioUrl || "");
+      $("cfgDoor" + Side + cap + "Text").value = part && part.text || "";
+    }
+  }
+}
+for (const side of ["left", "right"]) {
+  const Side = side === "left" ? "Left" : "Right";
+  for (const [lang, cap, name] of LANGS) {
+    $("btnCfgDoor" + Side + cap).onclick = async () => {
+      const f = $("cfgDoor" + Side + cap + "File").files && $("cfgDoor" + Side + cap + "File").files[0];
+      $("btnCfgDoor" + Side + cap).disabled = true;
+      $("cfgDoor" + Side + cap + "Msg").textContent = "アップロード中…";
+      try {
+        const d = await uploadFileToWorker(f);
+        setCfgDoorAudio(side, lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
+        syncCfgDoor();
+      } catch (e) { $("cfgDoor" + Side + cap + "Msg").innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`; }
+      finally { $("btnCfgDoor" + Side + cap).disabled = false; }
+    };
+    $("cfgDoor" + Side + cap + "Text").addEventListener("change", syncCfgDoor);
+  }
+}
+/* 会社別スポット */
+function setCfgSpotAudio(lang, url, label) {
+  const [, cap, name] = LANGS.find(([k]) => k === lang);
+  cfgSpotAudioUrl[lang] = url || "";
+  $("cfgSpot" + cap + "Msg").innerHTML = url
+    ? `<span class="ok">設定中:</span> ${esc(label || url)} <button class="sm sub" id="btnCfgSpot${cap}Clear" type="button">外す</button>`
+    : `${name}音声は未設定です`;
+  const b = $("btnCfgSpot" + cap + "Clear");
+  if (b) b.onclick = () => { $("cfgSpot" + cap + "File").value = ""; setCfgSpotAudio(lang, ""); };
+}
+for (const [lang, cap, name] of LANGS) {
+  $("btnCfgSpot" + cap).onclick = async () => {
+    const f = $("cfgSpot" + cap + "File").files && $("cfgSpot" + cap + "File").files[0];
+    $("btnCfgSpot" + cap).disabled = true;
+    $("cfgSpot" + cap + "Msg").textContent = "アップロード中…";
+    try {
+      const d = await uploadFileToWorker(f);
+      setCfgSpotAudio(lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
+    } catch (e) { $("cfgSpot" + cap + "Msg").innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`; }
+    finally { $("btnCfgSpot" + cap).disabled = false; }
+  };
+}
+function renderCfgSpots() {
+  const company = cfgCompanyName();
+  const tbl = $("cfgSpotTbl");
+  if (!company) { tbl.innerHTML = `<tr><td class="mut">会社を選んでください</td></tr>`; return; }
+  const spots = companySpots(company);
+  tbl.innerHTML = "<tr><th>スポット名</th><th>カテゴリ</th><th>音声 / テキスト</th><th></th></tr>" +
+    (spots.length ? spots.map(sp => `<tr${sp.id === cfgSpotEditingId ? ' class="editing"' : ""}>
+      <td>${esc(sp.name || sp.id)}</td>
+      <td>${sp.tab === "conn" ? "接続案内等" : "到着・発車"}</td>
+      <td>${LANGS.filter(([k]) => (sp.audio && sp.audio[k]) || (sp.text && sp.text[k]))
+        .map(([k, , label]) => `${label}: ${esc((sp.audio && sp.audio[k]) || sp.text[k])}`).join("<br>") || "—"}</td>
+      <td style="white-space:nowrap"><button class="sm sub" data-cfgspot-edit="${esc(sp.id)}" type="button">編集</button>
+      <button class="sm ng" data-cfgspot-del="${esc(sp.id)}" type="button">削除</button></td></tr>`).join("")
+      : `<tr><td class="mut" colspan="4">この会社のスポットはまだありません（内蔵スポットが鳴ります）</td></tr>`);
+  tbl.querySelectorAll("[data-cfgspot-edit]").forEach(b => b.onclick = () => editCfgSpot(b.dataset.cfgspotEdit));
+  tbl.querySelectorAll("[data-cfgspot-del]").forEach(b => b.onclick = () => {
+    const cfg = cfgOf(company);
+    cfg.spots = companySpots(company).filter(sp => sp.id !== b.dataset.cfgspotDel);
+    if (cfgSpotEditingId === b.dataset.cfgspotDel) clearCfgSpotForm();
+    renderCfgSpots(); renderSpotIdChoices();
+    $("cfgSpotMsg").textContent = "一覧から消しました（保存するまで反映されません）";
+  });
+}
+function updateCfgSpotModeUI() {
+  const company = cfgCompanyName();
+  const sp = cfgSpotEditingId ? companySpots(company).find(x => x.id === cfgSpotEditingId) : null;
+  if (sp) {
+    $("cfgSpotModeMsg").className = "modeEdit";
+    $("cfgSpotModeMsg").textContent = `編集中：${sp.name || sp.id}（ボタンでこのスポットを更新します）`;
+    $("btnCfgSpotAdd").textContent = "この内容でスポットを更新（編集中）";
+  } else {
+    cfgSpotEditingId = null;
+    $("cfgSpotModeMsg").className = "modeNew";
+    $("cfgSpotModeMsg").textContent = "新規スポット登録中";
+    $("btnCfgSpotAdd").textContent = "この内容でスポットを追加（新規）";
+  }
+}
+function editCfgSpot(id) {
+  const sp = companySpots(cfgCompanyName()).find(x => x.id === id);
+  if (!sp) return;
+  cfgSpotEditingId = id;
+  $("cfgSpotName").value = sp.name || "";
+  $("cfgSpotTab").value = sp.tab === "conn" ? "conn" : "arrdep";
+  for (const [lang, cap] of LANGS) {
+    $("cfgSpot" + cap + "File").value = "";
+    setCfgSpotAudio(lang, sp.audio && sp.audio[lang] || "");
+    $("cfgSpot" + cap + "Text").value = sp.text && sp.text[lang] || "";
+  }
+  updateCfgSpotModeUI();
+  renderCfgSpots();
+}
+function clearCfgSpotForm() {
+  cfgSpotEditingId = null;
+  $("cfgSpotName").value = "";
+  $("cfgSpotTab").value = "arrdep";
+  for (const [lang, cap] of LANGS) {
+    $("cfgSpot" + cap + "File").value = "";
+    setCfgSpotAudio(lang, "");
+    $("cfgSpot" + cap + "Text").value = "";
+  }
+  updateCfgSpotModeUI();
+}
+$("btnCfgSpotClear").onclick = () => clearCfgSpotForm();
+$("btnCfgSpotAdd").onclick = async () => {
+  const company = cfgCompanyName();
+  const msg = t => { $("cfgSpotMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
+  if (!company) return msg("先に会社を選んでください");
+  const name = $("cfgSpotName").value.trim();
+  if (!name) return msg("スポット名を入れてください");
+  $("btnCfgSpotAdd").disabled = true;
+  for (const [lang, cap, langName] of LANGS) {
+    const f = $("cfgSpot" + cap + "File").files && $("cfgSpot" + cap + "File").files[0];
+    if (f) {
+      $("cfgSpotMsg").textContent = `${langName}音声をアップロード中…`;
+      try {
+        const d = await uploadFileToWorker(f);
+        setCfgSpotAudio(lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
+      } catch (e) { $("btnCfgSpotAdd").disabled = false; return msg(`${langName}音声のアップロード失敗: ` + e.message); }
+    }
+  }
+  const audio = {}, text = {};
+  for (const [lang, cap] of LANGS) {
+    if (cfgSpotAudioUrl[lang]) audio[lang] = cfgSpotAudioUrl[lang];
+    const t = $("cfgSpot" + cap + "Text").value.trim();
+    if (t) text[lang] = t;
+  }
+  if (!Object.keys(audio).length && !Object.keys(text).length) {
+    $("btnCfgSpotAdd").disabled = false;
+    return msg("音声かテキストのどれかを入れてください");
+  }
+  const cfg = cfgOf(company);
+  if (!Array.isArray(cfg.spots)) cfg.spots = [];
+  // 内蔵スポットと同じ名前なら内蔵IDで登録して差し替えにする
+  const builtin = BUILTIN_SPOTS.find(([, , n]) => n === name);
+  const id = cfgSpotEditingId || (builtin ? builtin[0]
+    : "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  const sp = { id, tab: $("cfgSpotTab").value, name, audio, text };
+  const i = cfg.spots.findIndex(x => x.id === id);
+  if (i >= 0) cfg.spots[i] = sp; else cfg.spots.push(sp);
+  clearCfgSpotForm();
+  renderCfgSpots();
+  renderSpotIdChoices();
+  $("cfgSpotMsg").innerHTML = `<span class="ok">スポットを${i >= 0 ? "更新" : "追加"}しました（保存するまで反映されません）</span>`;
+  $("btnCfgSpotAdd").disabled = false;
+};
+function renderCfg() {
+  const sel = $("cfgCompany");
+  const keep = sel.value;
+  const companies = [...new Set([...companyRoutes.keys(),
+    ...Object.keys(condConfig.companies || {}),
+    ...points.map(p => p.company).filter(Boolean)])].sort();
+  fillSelect(sel, companies, "（会社を選んでください）", keep);
+  renderCfgOrder();
+  renderCfgDoor();
+  renderCfgSpots();
+  updateCfgSpotModeUI();
+  renderSpotIdChoices();
+}
+$("cfgCompany").addEventListener("change", () => {
+  clearCfgSpotForm();
+  renderCfgOrder();
+  renderCfgDoor();
+  renderCfgSpots();
+  $("cfgMsg").textContent = cfgCompanyName()
+    ? `${cfgCompanyName()} の設定を表示中（保存するまで反映されません）` : "";
+});
 
 $("key").value = keyLoad();
 initMap();

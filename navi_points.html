@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.5 -->
+<!-- version: 1.3.6 -->
+<!-- 1.3.6: 乗換の言語別音声・テキスト（audioTransferJaUrl 等）、初期設定
+     啓発の選択（spotIds）、会社別設定（condConfig）も編集・保存時に
+     消さず保持するだけ（地点放送のUI・動作は不変）。設定は車内放送
+     ページ（navi_conductor.html 1.3.0〜）で行う。 -->
 <!-- 1.3.5: 車内放送の言語別テキスト（textJa／textEn／textZh／textKo）も
      編集時に消さず保持するだけ（地点放送のUI・動作は不変）。設定は
      車内放送ページ（navi_conductor.html 1.2.0〜）で行う。 -->
@@ -166,7 +170,8 @@ const keySave = v => { try { localStorage.setItem("gen_key", v); } catch (e) {} 
 /* 運営だけ(見た目の入口の制限。実際の保護は合言葉) */
 if (localStorage.getItem("username") !== "運営") { $("app").hidden = true; $("gate").hidden = false; }
 
-let points = [];        // 編集中の一覧
+let points = [];
+let condConfig = null; // 会社別設定（車内放送ページの設定。ここでは保持してそのまま保存する。1.3.6）        // 編集中の一覧
 let pin = null;         // マップで打った地点 {lat, lon}
 let editingId = null;   // 編集中のポイントID（null なら新規追加）
 let formAudioUrl = "";  // フォームに設定中の音声URL（アップロード済み or 既存ポイントのもの）
@@ -597,6 +602,16 @@ $("btnAdd").onclick = async () => {
     ...(prev && prev.textEn ? { textEn: prev.textEn } : {}),
     ...(prev && prev.textZh ? { textZh: prev.textZh } : {}),
     ...(prev && prev.textKo ? { textKo: prev.textKo } : {}),
+    // 乗換の言語別音声・テキスト、初期設定啓発の選択も車内放送ページ側の設定（1.3.6）
+    ...(prev && prev.audioTransferJaUrl ? { audioTransferJaUrl: prev.audioTransferJaUrl } : {}),
+    ...(prev && prev.audioTransferEnUrl ? { audioTransferEnUrl: prev.audioTransferEnUrl } : {}),
+    ...(prev && prev.audioTransferZhUrl ? { audioTransferZhUrl: prev.audioTransferZhUrl } : {}),
+    ...(prev && prev.audioTransferKoUrl ? { audioTransferKoUrl: prev.audioTransferKoUrl } : {}),
+    ...(prev && prev.textTransferJa ? { textTransferJa: prev.textTransferJa } : {}),
+    ...(prev && prev.textTransferEn ? { textTransferEn: prev.textTransferEn } : {}),
+    ...(prev && prev.textTransferZh ? { textTransferZh: prev.textTransferZh } : {}),
+    ...(prev && prev.textTransferKo ? { textTransferKo: prev.textTransferKo } : {}),
+    ...(prev && prev.spotIds && prev.spotIds.length ? { spotIds: prev.spotIds } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
@@ -616,6 +631,7 @@ async function loadPoints() {
   if (!r.ok) throw new Error("HTTP " + r.status);
   const d = await r.json();
   points = Array.isArray(d.points) ? d.points : [];
+  condConfig = d.condConfig || null;
   clearForm();
   renderList();
   return d;
@@ -636,7 +652,7 @@ $("btnSave").onclick = async () => {
     const r = await fetch(WORKER_URL + "/api/navi-points", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Tuts4-Key": $("key").value },
-      body: JSON.stringify({ points }),
+      body: JSON.stringify(condConfig ? { points, condConfig } : { points }),
     });
     const d = await r.json().catch(() => null);
     // 検証エラーの詳細を「何件目のどのポイントの何が悪いか」に直す（1.3.1）

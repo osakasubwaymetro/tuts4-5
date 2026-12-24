@@ -1,4 +1,20 @@
-// trainnavi.js v1.16.8
+// trainnavi.js v1.16.9
+// 1.16.9: スポット放送まわりの仕様変更（ユーザー要望）。
+//        ・扉開案内／ドアの手動扱い／半自動ドア発車／段差注意喚起／
+//          半自動扉開案内はスポットの「到着・発車」カテゴリに入れた。
+//        ・追加スポット放送の言語ボタンは未追加の間は全言語OFFがデフォルトで、
+//          初めてスポットを追加したら日本語と英語がONになる（手で触っていた
+//          場合はその設定を尊重する）。
+//        ・スポット放送は基本放送（日・英・中・韓）が終わった後に順番に流し、
+//          追加で再生時間表示の総時間も増える。
+//        ・再生順は会社ごとに設定できる（navi_conductor.html の会社別設定。
+//          既定は JR西日本式：言語ごとに 本編→乗換→扉開扉方向案内→初期設定
+//          啓発 を日本語・英語・中国語・韓国語の順、その後に追加スポット）。
+//        ・乗換は区間ごとに言語別音声／テキスト（audioTransferJaUrl 等）、
+//          扉開扉方向案内は会社ごとに言語別パーツ、初期設定啓発は区間登録時に
+//          会社別スポット放送から選ぶ（spotIds）。スポット放送の内容自体も
+//          会社ごとに追加できる（condConfig）。未登録のパーツは飛ばすので、
+//          既存76件の鳴り方は登録するまで変わらない。
 // 1.16.8: 追加スポット放送の言語設定を基本放送から分離（ユーザー指摘）。
 //        再生画面「追加するスポット放送」の言語ボタンが一覧画面「放送言語」
 //        と同じ nv.cond.langs を共有していて、片方を変えるともう片方も
@@ -548,22 +564,28 @@
   // JR西日本タブレット放送 TrainAnnounce 再現動画の画面。
   // 一覧（黒地）→ 放送場面タップ → 再生画面（薄青地）。スポット放送は
   // マゼンタの一覧から選び、基本放送へ最大2つ追加するか、そのまま再生する。
+  // スポット放送。tab: "arrdep"＝到着・発車、"conn"＝接続案内等。
+  // 会社別スポット（condConfig、navi_conductor.html で会社ごとに追加）が
+  // 同じ id であればそちらが優先される。
   const COND_SPOTS = [
-    { id: "left",    tab: "train", name: "左扉開案内",     text: "お出口は左側です。" },
-    { id: "right",   tab: "train", name: "右扉開案内",     text: "お出口は右側です。" },
-    { id: "manual",  tab: "train", name: "ドアの手動扱い", text: "ドアは自動では開きません。ドア横のボタンを押して、ドアをお開けください。" },
-    { id: "semiDep", tab: "train", name: "半自動ドア発車", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。" },
-    { id: "step",    tab: "train", name: "段差注意喚起",   text: "足元にご注意ください。" },
-    { id: "semiOpen",tab: "train", name: "半自動扉開案内", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。" },
-    { id: "transfer",tab: "conn",  name: "乗り換え案内",   text: "お乗り換えのお客様は、ご注意ください。" },
-    { id: "delay",   tab: "conn",  name: "遅延案内",       text: "この電車は遅れて運転しております。ご迷惑をおかけいたします。" },
-    { id: "crowd",   tab: "conn",  name: "混雑案内",       text: "車内が混み合っております。奥の方へお進みください。" },
+    { id: "left",    tab: "arrdep", name: "左扉開案内",     text: "お出口は左側です。", textEn: "The doors on the left side will open." },
+    { id: "right",   tab: "arrdep", name: "右扉開案内",     text: "お出口は右側です。", textEn: "The doors on the right side will open." },
+    { id: "manual",  tab: "arrdep", name: "ドアの手動扱い", text: "ドアは自動では開きません。ドア横のボタンを押して、ドアをお開けください。", textEn: "The doors will not open automatically. Please press the button beside the door to open it." },
+    { id: "semiDep", tab: "arrdep", name: "半自動ドア発車", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。", textEn: "The doors may open automatically. Please be careful if you are standing near the doors." },
+    { id: "step",    tab: "arrdep", name: "段差注意喚起",   text: "足元にご注意ください。", textEn: "Please watch your step." },
+    { id: "semiOpen",tab: "arrdep", name: "半自動扉開案内", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。", textEn: "The doors may open automatically. Please be careful if you are standing near the doors." },
+    { id: "transfer",tab: "conn",  name: "乗り換え案内",   text: "お乗り換えのお客様は、ご注意ください。", textEn: "Please be careful when transferring." },
+    { id: "delay",   tab: "conn",  name: "遅延案内",       text: "この電車は遅れて運転しております。ご迷惑をおかけいたします。", textEn: "This train is delayed. We apologize for the inconvenience." },
+    { id: "crowd",   tab: "conn",  name: "混雑案内",       text: "車内が混み合っております。奥の方へお進みください。", textEn: "The train is crowded. Please move toward the center of the car." },
   ];
   const COND_LANGS = [["ja", "日本語"], ["en", "英語"], ["zh", "中国語"], ["ko", "韓国語"]];
   function condInit() {
-    return { on: false, screen: "list", sel: null, spotSel: null, spotFrom: "main", spotTab: "train",
+    return { on: false, screen: "list", sel: null, spotSel: null, spotFrom: "main", spotTab: "arrdep",
       method: "auto", transfer: true, langs: { ja: true, en: true, zh: false, ko: false },
-      spotLangs: { ja: true, en: true, zh: false, ko: false }, // 追加スポット放送専用（1.16.8、基本放送と分離）
+      // 追加スポット放送専用（1.16.8、基本放送と分離）。未追加の間は全言語OFFが
+      // デフォルトで、初めてスポットを追加したら日本語と英語がONになる（1.16.9）。
+      // 手で言語ボタンを触ったら spotLangTouched を立て、自動ONはしない。
+      spotLangs: { ja: false, en: false, zh: false, ko: false }, spotLangTouched: false,
       doors: {}, added: {}, done: new Set(), volume: 5, bright: 1, volOpen: false,
       playing: false, paused: false, repeat: false, elapsed: 0, total: 0, timer: null,
       src: null, tok: 0, loading: false, nowLang: null, nowText: "",
@@ -667,11 +689,85 @@
   function condDoor(scene) {
     return nv.cond.doors[scene.id] || (scene.kind === "arr" ? "left" : "none");
   }
+  // ---------- 会社別設定（1.16.9） ----------
+  // navi-points.json の condConfig.companies[会社] = { order, door, spots }。
+  // order は再生順トークンの列（"ja"＝本編日本語、"transfer:ja"＝乗換日本語、
+  // "door:ja"＝扉開扉方向案内日本語、"spot:ja"＝初期設定啓発日本語、…）。
+  // 既定は JR西日本式（言語ごとに 本編→乗換→扉→啓発）。
+  const COND_ORDER_DEFAULT = COND_LANGS.flatMap(([lang]) =>
+    [lang, "transfer:" + lang, "door:" + lang, "spot:" + lang]);
+  const condCap = lang => lang[0].toUpperCase() + lang.slice(1);
+  function condCompany() { return (nv.meta && nv.meta.company) || ""; }
+  function condCfg(company) {
+    const all = nv.condConfig && nv.condConfig.companies;
+    return (all && all[company || condCompany()]) || null;
+  }
+  function condOrder(company) {
+    const c = condCfg(company);
+    const o = c && Array.isArray(c.order) ? c.order.filter(t => COND_ORDER_DEFAULT.includes(t)) : [];
+    return o.length ? o : COND_ORDER_DEFAULT;
+  }
+  function condCompanySpots(company) {
+    const c = condCfg(company);
+    return c && Array.isArray(c.spots) ? c.spots : [];
+  }
+  // 内蔵スポット＋会社別スポット（同じ id は会社別が優先）
+  function condAllSpots(company) {
+    const comp = condCompanySpots(company).map(sp => ({
+      id: sp.id, tab: sp.tab === "conn" ? "conn" : "arrdep",
+      name: sp.name || sp.id, company: true, audio: sp.audio || {}, texts: sp.text || {},
+    }));
+    const ids = new Set(comp.map(sp => sp.id));
+    return [...COND_SPOTS.filter(sp => !ids.has(sp.id)), ...comp];
+  }
+  function condSpotById(id, company) {
+    return condAllSpots(company).find(sp => sp.id === id) || null;
+  }
+  function condSpotText(sp, lang) {
+    if (!sp) return "";
+    if (sp.texts) return sp.texts[lang] || "";
+    return lang === "ja" ? (sp.text || "") : lang === "en" ? (sp.textEn || "") : "";
+  }
+  function condSpotAudio(sp, lang) {
+    return (sp && sp.audio && sp.audio[lang]) || "";
+  }
+  // スポット1件分を、指定した言語状態で鳴らす項目列にする。
+  // 音声があれば音声、無ければテキスト読み上げ（どちらも無い言語は飛ばす）。
+  function condSpotItems(sp, langsState) {
+    const items = [];
+    for (const [lang] of COND_LANGS) {
+      if (!langsState[lang]) continue;
+      const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
+      if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text });
+      else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text });
+    }
+    return items;
+  }
+  // 追加スポット放送の項目列（基本放送の後に順番に流す。1.16.9）
+  function condAddedItems(scene, excludeIds) {
+    const items = [];
+    for (const id of nv.cond.added[scene.id] || []) {
+      if (excludeIds && excludeIds.has(id)) continue;
+      const sp = condSpotById(id);
+      if (sp) items.push(...condSpotItems(sp, nv.cond.spotLangs));
+    }
+    return items;
+  }
+  function condItemsEstimate(items) {
+    return items.reduce((sum, it) => {
+      if (it.url) {
+        const buf = nv.pointBufs && nv.pointBufs.get(pointAudioUrl(it.url));
+        return sum + (buf ? Math.max(1, trimInfo(buf).dur - ((it.from || 0) ? 0 : 0)) : 8);
+      }
+      const len = (it.text || (it.tts || []).join("")).length;
+      return sum + Math.max(2, len * 0.26 + (it.tts || []).length * PART_GAP);
+    }, 0);
+  }
   function condScript(scene, ignorePoint) {
     const point = ignorePoint ? null : condPointForScene(scene);
     if (point) { // 地点放送の音源を使う場面（1.16.3）。扉開・乗り換え・言語選択は基本放送に適用しない
       const ja = [point.text || point.textJa || "地点放送の音声を再生します。"];
-      const addedJa = condAddedTexts(scene);
+      const addedJa = condAddedItems(scene).map(it => it.text).filter(Boolean);
       // 言語別テキスト（1.16.7）。再生画面で言語ごとに並べて表示する
       const texts = { ja: point.textJa || point.text || "", en: point.textEn || "",
                       zh: point.textZh || "", ko: point.textKo || "" };
@@ -695,23 +791,27 @@
     const door = condDoor(scene);
     if (door === "left") ja.push("お出口は左側です。");
     if (door === "right") ja.push("お出口は右側です。");
-    return { ja, en, addedJa: condAddedTexts(scene) };
+    return { ja, en, addedJa: condAddedItems(scene).map(it => it.text).filter(Boolean) };
   }
-  function condSpotScript(spot) { return { ja: [spot.text], en: [] }; }
+  function condSpotScript(spot) {
+    return { ja: [condSpotText(spot, "ja")].filter(Boolean),
+             en: [condSpotText(spot, "en")].filter(Boolean), addedJa: [] };
+  }
+  // 合成文の基本放送だけ（追加スポットは基本放送の後に別途流す。1.16.9）
   function condParts(script) {
     const parts = [];
     if (nv.cond.langs.ja) script.ja.forEach(t => t.split(/(?<=。)/).filter(Boolean).forEach(x => parts.push(x)));
     if (nv.cond.langs.en) script.en.forEach(t => parts.push(t));
     if (!parts.length && script.ja.length) script.ja.forEach(t => parts.push(t));
-    // 追加スポットは基本放送の言語ではなく spotLangs で出し入れする（1.16.8）
-    if (nv.cond.spotLangs.ja) (script.addedJa || []).forEach(t => t.split(/(?<=。)/).filter(Boolean).forEach(x => parts.push(x)));
     return parts;
   }
-  function condEstimate(script) {
-    const jaLen = (nv.cond.langs.ja ? script.ja.join("").length : 0)
-      + (nv.cond.spotLangs.ja ? (script.addedJa || []).join("").length : 0);
+  function condEstimate(script, scene) {
+    const jaLen = nv.cond.langs.ja ? script.ja.join("").length : 0;
     const enWords = nv.cond.langs.en ? script.en.join(" ").split(/\s+/).filter(Boolean).length : 0;
-    return Math.max(6, Math.round(jaLen * 0.26 + enWords * 0.5 + condParts(script).length * PART_GAP));
+    let est = jaLen * 0.26 + enWords * 0.5 + condParts(script).length * PART_GAP;
+    if (scene) est += condItemsEstimate(condAddedItems(scene));
+    else if (script.point) est += 30; // 地点音源の長さは読み込み後に実測へ置き換える
+    return Math.max(6, Math.round(est));
   }
   function setConductor(on) {
     if (!nv.cond) nv.cond = condInit();
@@ -748,14 +848,14 @@
   }
   function condSpotOverlayHtml() {
     const added = nv.cond.sel ? (nv.cond.added[nv.cond.sel] || []) : [];
-    const items = COND_SPOTS.filter(x => x.tab === nv.cond.spotTab).map(sp => {
+    const items = condAllSpots().filter(x => x.tab === nv.cond.spotTab).map(sp => {
       const dis = nv.cond.spotFrom === "add" && (added.includes(sp.id) || added.length >= 2);
       return `<button type="button" class="ta-spotitem" data-act="spotpick" data-v="${sp.id}" ${dis ? "disabled" : ""}>${esc(sp.name)}</button>`;
     }).join("");
     return `<div class="ta-overlay" data-act="spotclose"><div class="ta-panel">
       <h3>スポット放送選択</h3>
       <div class="ta-tabs">
-        <button type="button" class="${nv.cond.spotTab === "train" ? "on" : ""}" data-act="spottab" data-v="train">列車案内</button>
+        <button type="button" class="${nv.cond.spotTab === "arrdep" ? "on" : ""}" data-act="spottab" data-v="arrdep">到着・発車</button>
         <button type="button" class="${nv.cond.spotTab === "conn" ? "on" : ""}" data-act="spottab" data-v="conn">接続案内等</button>
       </div>
       <div class="ta-spotlist">${items}</div></div></div>`;
@@ -835,7 +935,7 @@
   function condPlayHtml() {
     const isSpot = nv.cond.screen === "spotplay";
     const scene = isSpot ? null : condSceneById(nv.cond.sel);
-    const spot = isSpot ? COND_SPOTS.find(x => x.id === nv.cond.spotSel) : null;
+    const spot = isSpot ? condSpotById(nv.cond.spotSel) : null;
     if (!scene && !spot) return condListHtml(nv.lastLoc, nv.lastPhase);
     const script = spot ? condSpotScript(spot) : condScript(scene);
     const bars = COND_LANGS.filter(([k]) => nv.cond.langs[k]).map(() => "<i></i>").join("");
@@ -849,7 +949,7 @@
     if (!isSpot) {
       const added = nv.cond.added[scene.id] || [];
       const addedItems = added.map(id => {
-        const sp = COND_SPOTS.find(x => x.id === id);
+        const sp = condSpotById(id);
         return sp ? `<div class="ta-added-item"><span class="nm">${esc(sp.name)}</span>
           <button type="button" class="ta-del" data-act="delspot" data-v="${id}">削除</button></div>` : "";
       }).join("");
@@ -877,7 +977,7 @@
                 `<div class="langrow${nv.cond.nowLang === k ? " now" : ""}" data-lang="${k}"><span class="lbl">${label}</span>${esc(script.texts[k])}</div>`).join("")
             : `${nv.cond.langs.ja ? `<div>日：${esc(script.ja.join(""))}</div>` : ""}
                ${nv.cond.langs.en && script.en.length ? `<div class="en">英：${esc(script.en.join(" "))}</div>` : ""}
-               ${nv.cond.spotLangs.ja && script.addedJa && script.addedJa.length ? `<div>追加：${esc(script.addedJa.join(""))}</div>` : ""}`}
+               ${script.addedJa && script.addedJa.length ? `<div>追加：${esc(script.addedJa.join(" / "))}</div>` : ""}`}
           <div class="langrow" id="taNowSpot" style="display:none"></div>
         </div>
         <div class="ta-time" id="taTime">${condFmtTime(nv.cond.elapsed)} / ${condFmtTime(nv.cond.total)}</div>
@@ -918,135 +1018,197 @@
       } else if (prevScroll != null) list.scrollTop = prevScroll;
     }
   }
-  function condAddedTexts(scene) {
-    if (!nv.cond.spotLangs.ja) return []; // 追加スポットの日本語OFFなら鳴らさない（1.16.8）
-    return (nv.cond.added[scene.id] || [])
-      .map(id => COND_SPOTS.find(x => x.id === id)).filter(Boolean).map(sp => sp.text);
-  }
-  // 地点放送の音源で基本放送を鳴らす（1.16.3）。音声ファイルがあればそれを再生し、
-  // 終わったら追加スポット放送を合成で続ける。ファイルが無い・取れない時は読み上げ文、
-  // それも無ければ従来の合成文へフォールバックする。
-  async function condPlayPoint(scene, script, my) {
-    const point = script.point;
-    // 追加スポットは再生開始時点のものではなく、地点音源が終わった時点で
-    // 読み直す（再生中に「スポット放送を追加」した分も続けて鳴らす。1.16.4）。
-    const addedNow = () => condAddedTexts(scene);
-    const added = addedNow();
-    const addedParts = added.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
-    // 言語別分割音声があれば、ONの言語だけ日本語→英語→中国語→韓国語の順に
-    // 続けて再生する（1.16.5）。未分割は audioUrl 1本で、言語開始フラグ
-    // （enStartSec／zhStartSec／koStartSec）の位置で言語区間に分け、
-    // ONの言語の区間だけ鳴らす（物理分割はしない）。フラグが1つも無ければ
-    // 従来どおり全再生。区間の並びはフラグ位置順。
+  // 区間音声（地点放送）の再生計画を会社別再生順で組み立てる（1.16.9）。
+  // 言語ごとに 本編→乗換→扉開扉方向案内→初期設定啓発（既定順）。
+  // 未登録のパーツは飛ばす。本編は言語別音声があれば優先し、無ければ
+  // セット音声の言語開始フラグ区間、それも無ければ読み上げ文（日本語のみ）。
+  function condPointPlan(scene, point) {
+    const cfg = condCfg(point.company);
+    const doorSide = condDoor(scene);
     const flagOf = v => (typeof v === "number" && isFinite(v) && v > 0) ? v : null;
-    // 言語別音声（1.16.7）: 登録のある言語はそちらを優先し、無い言語は
-    // セット音声（audioUrl）のフラグ区間で補う。並びは日本語→英語→中国語→
-    // 韓国語（セット音声の区間だけはフラグ位置順を保つため、言語順に並べ直す）。
-    const splitUrl = { ja: point.audioJaUrl, en: point.audioEnUrl,
-                       zh: point.audioZhUrl, ko: point.audioKoUrl };
     const bounds = [{ lang: "ja", at: 0 },
       { lang: "en", at: flagOf(point.enStartSec) },
       { lang: "zh", at: flagOf(point.zhStartSec) },
       { lang: "ko", at: flagOf(point.koStartSec) }]
       .filter(b => b.at !== null).sort((a, b) => a.at - b.at);
-    const segOfLang = lang => { // セット音声内のその言語の区間（無ければ null）
+    const segOfLang = lang => {
       if (!point.audioUrl) return null;
-      if (bounds.length <= 1) return lang === "ja" ? { url: point.audioUrl, lang, from: null, to: null } : null;
+      if (bounds.length <= 1) return lang === "ja" ? { url: point.audioUrl, from: null, to: null } : null;
       const i = bounds.findIndex(b => b.lang === lang);
       if (i < 0) return null;
-      return { url: point.audioUrl, lang,
+      return { url: point.audioUrl,
                from: bounds[i].at === 0 ? null : bounds[i].at,
                to: i + 1 < bounds.length ? bounds[i + 1].at : null };
     };
-    let plan = COND_LANGS.map(([lang]) => {
-      if (!nv.cond.langs[lang]) return null;
-      if (splitUrl[lang]) return { url: splitUrl[lang], lang, from: null, to: null };
-      return segOfLang(lang);
-    }).filter(Boolean);
-    if (!plan.length) { // 全言語OFF（またはONの言語に音源なし）は日本語部だけ
-      plan = [splitUrl.ja ? { url: splitUrl.ja, lang: "ja", from: null, to: null } : segOfLang("ja")].filter(Boolean);
+    const items = [];
+    for (const token of condOrder(point.company)) {
+      const [kind, lang] = token.includes(":") ? token.split(":") : ["main", token];
+      if (!nv.cond.langs[lang]) continue;
+      const cap = condCap(lang);
+      if (kind === "main") {
+        const split = point["audio" + cap + "Url"];
+        const text = point["text" + cap] || (lang === "ja" ? point.text || "" : "");
+        if (split) items.push({ url: split, from: null, to: null, lang, label: "本編", text });
+        else {
+          const seg = segOfLang(lang);
+          if (seg) items.push({ ...seg, lang, label: "本編", text });
+          else if (lang === "ja" && text)
+            items.push({ tts: [text], lang, label: "本編", text });
+        }
+      } else if (kind === "transfer") {
+        const url = point["audioTransfer" + cap + "Url"];
+        const text = point["textTransfer" + cap] || "";
+        if (url) items.push({ url, from: null, to: null, lang, label: "乗換", text });
+        else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: "乗換", text });
+      } else if (kind === "door") {
+        if (doorSide !== "left" && doorSide !== "right") continue;
+        const part = cfg && cfg.door && cfg.door[doorSide] && cfg.door[doorSide][lang];
+        if (!part) continue; // 会社別パーツ未登録なら飛ばす（既存の鳴り方を変えない）
+        if (part.audioUrl) items.push({ url: part.audioUrl, from: null, to: null, lang, label: "扉開案内", text: part.text || "" });
+        else if (part.text) items.push({ tts: part.text.split(/(?<=。)/).filter(Boolean), lang, label: "扉開案内", text: part.text });
+      } else if (kind === "spot") {
+        // 初期設定啓発：区間登録時にスポット放送から選んだもの（spotIds）
+        for (const id of point.spotIds || []) {
+          const sp = condSpotById(id, point.company);
+          if (!sp) continue;
+          const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
+          if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text });
+          else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text });
+        }
+      }
     }
-    const urls = plan.map(x => x.url);
-    const ranges = plan.map(x => ({ from: x.from, to: x.to }));
-    if (urls.length && nv.audio) {
+    if (!items.length) { // 全言語OFF等は日本語本編だけ（従来どおり）
+      const split = point.audioJaUrl, seg = segOfLang("ja");
+      if (split) items.push({ url: split, from: null, to: null, lang: "ja", label: "本編", text: point.textJa || point.text || "" });
+      else if (seg) items.push({ ...seg, lang: "ja", label: "本編", text: point.textJa || point.text || "" });
+      else if (point.text || point.textJa)
+        items.push({ tts: [point.text || point.textJa], lang: "ja", label: "本編", text: point.textJa || point.text || "" });
+    }
+    return items;
+  }
+  // 項目列を順番に再生する。音声はバッファ再生、tts は合成／端末音声で、
+  // 終わるまで待ってから次へ進む。終わったら onDone。
+  async function condPlayItems(items, my, onDone) {
+    nv.cond.playingSeq = true; // 項目列の再生中はタイマーで先に終わらせない
+    const audioItems = items.filter(it => it.url);
+    if (audioItems.length && nv.audio) {
       nv.cond.loading = true;
       try {
         if (!nv.pointBufs) nv.pointBufs = new Map();
-        const bufs = [];
-        for (const u of urls) {
-          let buf = nv.pointBufs.get(u);
-          if (!buf) { buf = await ttsDecode(await preloadPointAudio(u)); nv.pointBufs.set(u, buf); }
-          bufs.push(buf);
+        for (const it of audioItems) {
+          const url = pointAudioUrl(it.url);
+          let buf = nv.pointBufs.get(url);
+          if (!buf) { buf = await ttsDecode(await preloadPointAudio(it.url)); nv.pointBufs.set(url, buf); }
+          it._buf = buf;
         }
-        if (nv.cond.tok !== my) return;
         if (nv.audio.state !== "running") { try { await Promise.race([nv.audio.resume(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} }
-        if (nv.cond.tok !== my) return;
-        if (nv.audio.state === "running") {
-          nv.cond.loading = false;
-          nv.speaking = true; nv.spokenAnything = true;
-          const segOf = i => { // i 番目の音源の実際に鳴らす範囲（無音トリミング＋英語フラグ）
-            const tr = trimInfo(bufs[i]), r = ranges[i] || {};
-            const from = Math.max(tr.off, r.from == null ? tr.off : r.from);
-            const to = Math.min(tr.off + tr.dur, r.to == null ? tr.off + tr.dur : r.to);
-            return { off: from, dur: Math.max(0, to - from) };
-          };
-          const totalDur = bufs.reduce((s, b, i) => s + segOf(i).dur, 0);
-          nv.cond.total = Math.max(1, Math.round(totalDur + (added.length ? condEstimate({ ja: [], en: [], addedJa: added }) : 0)));
-          const t = document.getElementById("taTime");
-          if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
-          const playAt = i => {
-            if (nv.cond.tok !== my) return;
-            if (i >= bufs.length) {
-              nv.cond.src = null; nv.speaking = false;
-              const freshAdded = addedNow(); // 再生中に追加された分も含める（1.16.4）
-              const freshParts = freshAdded.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
-              condShowNow(null, freshParts.length ? freshAdded.join("") : "");
-              if (freshParts.length) {
-                nv.cond.total = nv.cond.elapsed + condEstimate({ ja: [], en: [], addedJa: freshAdded });
-                say(freshParts);
-              } else condFinish();
-              return;
-            }
-            const tr = segOf(i);
-            if (tr.dur <= 0.05) { playAt(i + 1); return; } // フラグで全部切れた区間は飛ばす
-            const src = nv.audio.createBufferSource();
-            src.buffer = bufs[i];
-            if (nv.cond.volume !== 5) {
-              const g = nv.audio.createGain(); g.gain.value = nv.cond.volume / 5;
-              src.connect(g); g.connect(pipAudioTarget());
-            } else src.connect(pipAudioTarget());
-            nv.cond.src = src;
-            condShowNow(plan[i] && plan[i].lang, ""); // 再生中の言語テキストをハイライト（1.16.7）
-            src.onended = () => playAt(i + 1);
-            src.start(nv.audio.currentTime + 0.03, tr.off, tr.dur);
-          };
-          playAt(0);
-          return;
-        }
-      } catch (e) { /* 読み上げ文／従来文へフォールバック */ }
-      if (nv.cond.tok !== my) return;
+      } catch (e) { /* 取れない音声はテキスト読み上げへ回す */ }
       nv.cond.loading = false;
+      if (nv.cond.tok !== my) return;
     }
-    if (point.text || point.textJa) {
-      condShowNow("ja", added.length ? added.join("") : "");
-      say([point.text || point.textJa, ...addedParts]);
+    const durOf = it => {
+      if (it._buf) {
+        const tr = trimInfo(it._buf);
+        const from = Math.max(tr.off, it.from == null ? tr.off : it.from);
+        const to = Math.min(tr.off + tr.dur, it.to == null ? tr.off + tr.dur : it.to);
+        return { off: from, dur: Math.max(0, to - from) };
+      }
+      return null;
+    };
+    // 総時間を実測に寄せる（音声は実長、読み上げは見積もり）
+    const est = items.reduce((sum, it) => {
+      const d = durOf(it);
+      return sum + (d ? d.dur : condItemsEstimate([it]));
+    }, 0);
+    nv.cond.total = Math.max(nv.cond.total, Math.round(nv.cond.elapsed + est));
+    const tEl = document.getElementById("taTime");
+    if (tEl) tEl.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
+    let i = 0;
+    const next = () => {
+      if (nv.cond.tok !== my) return;
+      if (i >= items.length) { nv.cond.src = null; nv.speaking = false; nv.cond.playingSeq = false; onDone(); return; }
+      const it = items[i++];
+      condShowNow(it.lang, it.label && it.label !== "本編" ? `${it.label}${it.text ? "：" + it.text : ""}` : "");
+      const d = durOf(it);
+      if (d && nv.audio && nv.audio.state === "running") {
+        if (d.dur <= 0.05) { next(); return; }
+        const src = nv.audio.createBufferSource();
+        src.buffer = it._buf;
+        if (nv.cond.volume !== 5) {
+          const g = nv.audio.createGain(); g.gain.value = nv.cond.volume / 5;
+          src.connect(g); g.connect(pipAudioTarget());
+        } else src.connect(pipAudioTarget());
+        nv.cond.src = src;
+        nv.speaking = true; nv.spokenAnything = true;
+        src.onended = () => { if (nv.cond.src === src) nv.cond.src = null; next(); };
+        src.start(nv.audio.currentTime + 0.03, d.off, d.dur);
+        return;
+      }
+      const parts = it.tts && it.tts.length ? it.tts
+        : it.text ? it.text.split(/(?<=。)/).filter(Boolean) : [];
+      if (!parts.length) { next(); return; }
+      say(parts);
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (nv.cond.tok !== my) { clearInterval(poll); return; }
+        if (nv.cond.paused) return;
+        if (!nv.speaking || Date.now() - started > 180000) { clearInterval(poll); next(); }
+      }, 250);
+    };
+    next();
+  }
+  // 基本放送の後に追加スポット放送を順番に流す（1.16.9）。
+  // 再生中に追加された分も含めるため、流し終わるたびに未再生分を読み直す。
+  function condPlayAdded(scene, my, played) {
+    played = played || new Set();
+    const items = condAddedItems(scene, played);
+    (nv.cond.added[scene.id] || []).forEach(id => played.add(id));
+    if (!items.length) { condShowNow(null, ""); condFinish(); return; }
+    nv.cond.total = Math.max(nv.cond.total,
+      Math.round(nv.cond.elapsed + condItemsEstimate(items)));
+    condPlayItems(items, my, () => condPlayAdded(scene, my, played));
+  }
+  async function condPlayPoint(scene, script, my) {
+    const plan = condPointPlan(scene, script.point);
+    if (!plan.length) { // 音源も文も無い時は従来の合成文へ
+      say(condParts(condScript(scene, true)));
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (nv.cond.tok !== my) { clearInterval(poll); return; }
+        if (!nv.speaking || Date.now() - started > 180000) { clearInterval(poll); condPlayAdded(scene, my); }
+      }, 250);
       return;
     }
-    say(condParts(condScript(scene, true)));
+    condPlayItems(plan, my, () => condPlayAdded(scene, my));
   }
   function condSpeakCurrent() {
     const isSpot = nv.cond.screen === "spotplay";
     const scene = isSpot ? null : condSceneById(nv.cond.sel);
-    const spot = isSpot ? COND_SPOTS.find(x => x.id === nv.cond.spotSel) : null;
+    const spot = isSpot ? condSpotById(nv.cond.spotSel) : null;
     if (!scene && !spot) return;
     const script = spot ? condSpotScript(spot) : condScript(scene);
-    nv.cond.total = condEstimate(script);
+    nv.cond.total = condEstimate(script, scene);
     nv.cond.elapsed = 0;
     nv.cond.playing = true; nv.cond.paused = false;
     unlockAudio();
     const my = nv.cond.tok = (nv.cond.tok || 0) + 1;
-    if (script.point) condPlayPoint(scene, script, my);
-    else say(condParts(script));
+    if (spot) {
+      // 単独スポットは基本放送の言語設定で鳴らす（全OFFなら日本語）
+      const langs = COND_LANGS.some(([k]) => nv.cond.langs[k]) ? nv.cond.langs
+        : { ja: true, en: false, zh: false, ko: false };
+      const items = condSpotItems(spot, langs);
+      if (items.length) condPlayItems(items, my, () => condFinish());
+      else say(condParts(script));
+    } else if (script.point) condPlayPoint(scene, script, my);
+    else {
+      say(condParts(script));
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (nv.cond.tok !== my) { clearInterval(poll); return; }
+        if (nv.cond.paused) return;
+        if (!nv.speaking || Date.now() - started > 180000) { clearInterval(poll); condPlayAdded(scene, my); }
+      }, 250);
+    }
     condStartTimer();
     nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
   }
@@ -1062,7 +1224,7 @@
         nv.cond.elapsed += 0.25;
         const t = document.getElementById("taTime");
         if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
-        if (nv.cond.elapsed >= nv.cond.total && !nv.cond.loading && !nv.cond.src &&
+        if (nv.cond.elapsed >= nv.cond.total && !nv.cond.loading && !nv.cond.src && !nv.cond.playingSeq &&
             (!nv.speaking || nv.cond.elapsed > nv.cond.total + 25)) condFinish();
       }
     }, 250);
@@ -1077,7 +1239,7 @@
   }
   function condStopPlayback(stopAudio) {
     clearInterval(nv.cond.timer); nv.cond.timer = null;
-    nv.cond.playing = false; nv.cond.paused = false; nv.cond.repeat = false;
+    nv.cond.playing = false; nv.cond.paused = false; nv.cond.repeat = false; nv.cond.playingSeq = false;
     nv.cond.nowLang = null; nv.cond.nowText = "";
     nv.cond.tok = (nv.cond.tok || 0) + 1; nv.cond.loading = false;
     if (nv.cond.src) { try { nv.cond.src.onended = null; nv.cond.src.stop(); } catch (e) {} nv.cond.src = null; }
@@ -1090,16 +1252,16 @@
     if (!scene) return;
     nv.cond.sel = id; nv.cond.spotSel = null; nv.cond.screen = "play";
     nv.cond.nowLang = null; nv.cond.nowText = "";
-    nv.cond.elapsed = 0; nv.cond.total = condEstimate(condScript(scene));
+    nv.cond.elapsed = 0; nv.cond.total = condEstimate(condScript(scene), scene);
     nv.cond.playing = false; nv.cond.paused = nv.cond.method !== "auto";
     nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
     if (nv.cond.method === "auto") condSpeakCurrent();
   }
   function condOpenSpot(id) {
-    const spot = COND_SPOTS.find(x => x.id === id);
+    const spot = condSpotById(id);
     if (!spot) return;
     nv.cond.spotSel = id; nv.cond.screen = "spotplay"; nv.cond.repeat = false;
-    nv.cond.elapsed = 0; nv.cond.total = condEstimate(condSpotScript(spot));
+    nv.cond.elapsed = 0; nv.cond.total = Math.max(6, Math.round(condItemsEstimate(condSpotItems(spot, nv.cond.langs))));
     nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
     condSpeakCurrent();
   }
@@ -1112,7 +1274,7 @@
     else if (act === "scene") { if (!e.target.closest("[data-act='door']")) condOpenScene(v); }
     else if (act === "method") { nv.cond.method = v; rerender(); }
     else if (act === "lang") { nv.cond.langs[v] = !nv.cond.langs[v]; rerender(); }
-    else if (act === "spotlang") { nv.cond.spotLangs[v] = !nv.cond.spotLangs[v]; rerender(); }
+    else if (act === "spotlang") { nv.cond.spotLangs[v] = !nv.cond.spotLangs[v]; nv.cond.spotLangTouched = true; rerender(); }
     else if (act === "transfer") { nv.cond.transfer = v === "1"; rerender(); }
     else if (act === "trainsel") { closeNavi(); }
     else if (act === "end") { setConductor(false); }
@@ -1124,10 +1286,16 @@
       if (nv.cond.spotFrom === "add" && nv.cond.sel) {
         const added = nv.cond.added[nv.cond.sel] || (nv.cond.added[nv.cond.sel] = []);
         if (added.length < 2 && !added.includes(v)) {
+          const firstAdd = !Object.values(nv.cond.added).some(a => a && a.length);
           added.push(v);
-          // 再生中に追加したら合計時間にも足す（1.16.4）
-          const sp = COND_SPOTS.find(x => x.id === v);
-          if (sp && nv.cond.playing && nv.cond.spotLangs.ja) nv.cond.total += condEstimate({ ja: [], en: [], addedJa: [sp.text] });
+          // 初めてスポットを追加したら日本語と英語をデフォルトON（1.16.9。
+          // 手で言語ボタンを触っていた場合はその設定を尊重する）
+          if (firstAdd && !nv.cond.spotLangTouched) {
+            nv.cond.spotLangs = { ja: true, en: true, zh: false, ko: false };
+          }
+          // 追加したら総時間にも足す（1.16.4／1.16.9）
+          const sp = condSpotById(v);
+          if (sp) nv.cond.total += Math.round(condItemsEstimate(condSpotItems(sp, nv.cond.spotLangs)));
         }
         nv.cond.screen = "play";
         if (nv.cond.playing) condStartTimer(); // 選択画面から戻ったらタイマー再開（1.16.4）
@@ -1137,9 +1305,10 @@
     else if (act === "delspot") {
       const added = nv.cond.added[nv.cond.sel] || [];
       nv.cond.added[nv.cond.sel] = added.filter(x => x !== v);
-      const sp = COND_SPOTS.find(x => x.id === v);
-      if (sp && nv.cond.playing && added.includes(v) && nv.cond.spotLangs.ja)
-        nv.cond.total = Math.max(nv.cond.elapsed + 1, nv.cond.total - condEstimate({ ja: [], en: [], addedJa: [sp.text] }));
+      const sp = condSpotById(v);
+      if (sp && added.includes(v))
+        nv.cond.total = Math.max(nv.cond.elapsed + 1,
+          nv.cond.total - Math.round(condItemsEstimate(condSpotItems(sp, nv.cond.spotLangs))));
       rerender();
     }
     else if (act === "pause") {
@@ -1905,6 +2074,7 @@
       next.forEach(p => nv.pointSeen.add(String(p.id)));
       fresh.forEach(p => nv.pointFresh.add("point:" + p.id + ":" + pointSegIndex(p)));
       nv.points = next;
+      nv.condConfig = (d && d.condConfig) || null; // 会社別設定（再生順・扉パーツ・スポット。1.16.9）
       nv.pointSig = sig;
       nv.pointsLoaded = true;
       updateCondBtn(); // 地点放送の有無で車掌ボタンの表示を切り替える（1.16.3）
@@ -1917,7 +2087,18 @@
         return [{ key: x.key, k: x.k, p, thr }];
       });
       if (changed || manual) nv.pointLog = `再読込 ${next.length}件` + (fresh.length ? `（新規${fresh.length}件）` : "");
-      next.forEach(p => { [p.audioUrl, p.audioJaUrl, p.audioEnUrl, p.audioZhUrl, p.audioKoUrl].forEach(u => { if (u) preloadPointAudio(u); }); }); // 新規音声も先読み
+      next.forEach(p => { [p.audioUrl, p.audioJaUrl, p.audioEnUrl, p.audioZhUrl, p.audioKoUrl,
+        p.audioTransferJaUrl, p.audioTransferEnUrl, p.audioTransferZhUrl, p.audioTransferKoUrl]
+        .forEach(u => { if (u) preloadPointAudio(u); }); }); // 新規音声も先読み
+      // 会社別パーツ（扉・スポット）の音声も先読み
+      const cfgs = (nv.condConfig && nv.condConfig.companies) || {};
+      Object.values(cfgs).forEach(c => {
+        ["left", "right"].forEach(side => COND_LANGS.forEach(([lang]) => {
+          const part = c.door && c.door[side] && c.door[side][lang];
+          if (part && part.audioUrl) preloadPointAudio(part.audioUrl);
+        }));
+        (c.spots || []).forEach(sp => Object.values(sp.audio || {}).forEach(u => { if (u) preloadPointAudio(u); }));
+      });
       ttsPump(); // 読み上げ文の先行生成
       tick(); // 新規ポイントが現在区間なら、すぐ判定に回す
     } catch (e) { if (manual) nv.pointLog = "再読込失敗: " + (e && e.message); /* 取れなければ前のポイントで通常運転 */ }
@@ -2327,5 +2508,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems };
 })();
