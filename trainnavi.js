@@ -1,4 +1,16 @@
-// trainnavi.js v1.16.22
+// trainnavi.js v1.16.23
+// 1.16.23: 車掌モードの放送方法「自動」を位置連動にした（ユーザー指示）。
+//        デフォルトは手動（手動は従来どおり場面タップ→再生画面で再生ボタン待ち）。
+//        自動では一覧画面のまま位置を見て、割り当て場面（発車後／到着前）の
+//        地点放送の発火位置（remainM、先頭基準Dで判定＝号車オフセット込み）に
+//        達したら、その場面を自動で選んで再生画面へ遷移し再生を開始する。
+//        発車前は停車中・発車90秒前で自動開始する（既存の発車前自動再生と
+//        同じタイミング。車掌モード中はそちらは止まるので二重にならない）。
+//        自動を有効にした時点で既に発火位置を過ぎていた場面は鳴らさない
+//        （発火位置の手前で見ていた場面だけ。地点放送の armed と同じ考え方）。
+//        再生中に次の場面の位置に達した場合は、再生終了後に続けて開く。
+//        放送方法は列車別設定保存（会社＋路線＋列車番号）に含めて復元する。
+//        割り当て分の地点自動再生抑制・中間分の自動再生は従来どおり。
 // 1.16.22: 車掌モード設定の端末保存・自動再生反映・発車前放送（ユーザー指示）。
 //        追加スポット・各駅の扉方向・乗換ありなし（駅ごと）・放送言語・
 //        追加スポット言語を、会社＋路線＋列車番号ごとに localStorage へ保存し、
@@ -689,7 +701,7 @@
   const COND_LANGS = [["ja", "日本語"], ["en", "英語"], ["zh", "中国語"], ["ko", "韓国語"]];
   function condInit() {
     return { on: false, screen: "list", sel: null, spotSel: null, spotFrom: "main", spotTab: "arrdep",
-      method: "auto", transfer: true, langs: { ja: true, en: true, zh: false, ko: false },
+      method: "manual", transfer: true, autoArmed: new Set(), autoFired: new Set(), autoPending: null, langs: { ja: true, en: true, zh: false, ko: false },
       // 追加スポット放送専用（1.16.8、基本放送と分離）。未追加の間は全言語OFFが
       // デフォルトで、初めてスポットを追加したら日本語と英語がONになる（1.16.9）。
       // 手で言語ボタンを触ったら spotLangTouched を立て、自動ONはしない。
@@ -770,7 +782,7 @@
       }
       return out;
     };
-    const data = { v: 1, langs: nv.cond.langs, spotLangs: nv.cond.spotLangs,
+    const data = { v: 1, method: nv.cond.method, langs: nv.cond.langs, spotLangs: nv.cond.spotLangs,
       spotLangTouched: nv.cond.spotLangTouched, transfer: nv.cond.transfer,
       doors: byScene(nv.cond.doors), added: byScene(nv.cond.added),
       transfers: byScene(nv.cond.transfers), pre: nv.cond.pre || {} };
@@ -786,6 +798,7 @@
     }
     if (!data || data.v !== 1) { nv.cond.restored = false; return; }
     const langs = o => { const r = {}; COND_LANGS.forEach(([l]) => r[l] = !!(o && o[l])); return r; };
+    if (data.method === "auto" || data.method === "manual") nv.cond.method = data.method;
     if (data.langs) nv.cond.langs = langs(data.langs);
     if (data.spotLangs) nv.cond.spotLangs = langs(data.spotLangs);
     nv.cond.spotLangTouched = !!data.spotLangTouched;
@@ -1148,7 +1161,7 @@
     nv.cond.on = !!on && condHasPoints(); // 地点放送が無ければ車掌モード自体を開かない（1.16.3）
     nv.cond.screen = "list"; nv.cond.sel = null; nv.cond.spotSel = null; nv.cond.volOpen = false;
     nv.cond.sig = ""; nv.cond.curIdx = -1;
-    if (!nv.cond.on) condStopPlayback(false);
+    if (!nv.cond.on) { condStopPlayback(false); nv.cond.autoArmed.clear(); nv.cond.autoPending = null; }
     const ov = document.getElementById("tnOverlay");
     if (ov) ov.classList.toggle("cond", nv.cond.on);
     const b = document.getElementById("tnCondBtn");
@@ -1641,6 +1654,11 @@
     condStopPlayback(false);
     nv.cond.screen = "list"; nv.cond.sel = null; nv.cond.spotSel = null;
     nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
+    // 自動モードで再生中に位置に達した次の場面は、終わったら続けて開く（1.16.23）
+    if (nv.cond.on && nv.cond.method === "auto" && nv.cond.autoPending) {
+      const pid = nv.cond.autoPending; nv.cond.autoPending = null;
+      if (!nv.cond.done.has(pid)) condOpenScene(pid);
+    }
   }
   function condStopPlayback(stopAudio) {
     clearInterval(nv.cond.timer); nv.cond.timer = null;
@@ -1652,10 +1670,81 @@
     try { if (window.speechSynthesis && speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
     try { if (nv.audio && nv.audio.state === "suspended") nv.audio.resume(); } catch (e) {}
   }
+
+  // ---------- 放送方法「自動」の位置連動（1.16.23） ----------
+  // 一覧画面のまま位置を見て、割り当て場面の発火位置に達したらその場面を
+  // 自動で選んで再生画面へ遷移し、再生を開始する。発火位置の手前で見ていた
+  // 場面だけを対象にする（自動を有効にした時点で過ぎていた場面は鳴らさない）。
+  function condAutoCheck(loc, phase) {
+    if (!nv.cond || !nv.cond.on || nv.cond.method !== "auto" || !loc || !nv.ev) return;
+    const { scenes } = condScenes();
+    for (const scene of scenes) {
+      if (nv.cond.done.has(scene.id) || nv.cond.autoFired.has(scene.id)) continue;
+      if (nv.cond.sel === scene.id && nv.cond.screen === "play") continue;
+      let due = false;
+      if (scene.kind === "pre") {
+        const k = scene.k;
+        if ((loc.kind === "stop" || loc.kind === "wait") && loc.k === k) {
+          let diff = (nv.ev[k].d - nowSec()) % 86400;
+          if (diff < 0) diff += 86400;
+          due = diff <= 90 || diff > 86400 - 600; // 既存の発車前自動再生と同じ判定
+        } else if (loc.kind === "run" && loc.k === k) {
+          due = loc.E != null && loc.E <= 60; // 停車中に鳴らし切れなかった分は発車直後まで
+        }
+        // 発車前は時刻判定なので armed は不要（有効化時点で窓内なら鳴らす）。
+        // ただし既に発車して区間を過ぎていたら鳴らさない。
+        if ((loc.kind === "run" && loc.k > k) || ((loc.kind === "stop" || loc.kind === "wait") && loc.k > k)) {
+          nv.cond.autoFired.add(scene.id); continue;
+        }
+      } else {
+        const seg = scene.kind === "post" ? scene.k : scene.k - 1;
+        if (seg < 0) continue;
+        const point = condPointForScene(scene);
+        if (!point) continue;
+        const thr = pointEffectiveRemainM(point, seg);
+        const beforeSeg = (loc.kind === "run" && loc.k < seg) ||
+          ((loc.kind === "stop" || loc.kind === "wait") && loc.k <= seg);
+        if (beforeSeg) { nv.cond.autoArmed.add(scene.id); continue; }
+        if (loc.kind === "run" && loc.k === seg) {
+          const D = pointRemainD(loc);
+          if (thr == null) {
+            // remainM が無い分はフェーズで判定（発車後＝depart、到着前＝brake以降）
+            if (phase === "depart" && scene.kind === "post") due = nv.cond.autoArmed.has(scene.id);
+            else if ((phase === "brake" || phase === "pfend" || phase === "mid") && scene.kind === "arr")
+              due = nv.cond.autoArmed.has(scene.id);
+            else nv.cond.autoArmed.add(scene.id);
+          } else if (D == null) {
+            continue; // 位置が取れない間は判定しない
+          } else if (D > thr + 20) {
+            nv.cond.autoArmed.add(scene.id); continue;
+          } else if (D <= thr) {
+            due = nv.cond.autoArmed.has(scene.id);
+            if (!due) nv.cond.autoFired.add(scene.id); // 有効化時点で過ぎていた分は鳴らさない
+          }
+        } else {
+          // 区間を過ぎた（次駅停車中・次区間走行中）。armed 済みの到着前だけ
+          // 停車駅で鳴らし、発車後は捨てる。
+          if (scene.kind === "arr" && (loc.kind === "stop" || loc.kind === "wait") && loc.k === scene.k)
+            due = nv.cond.autoArmed.has(scene.id);
+          else { nv.cond.autoFired.add(scene.id); nv.cond.autoArmed.delete(scene.id); continue; }
+        }
+      }
+      if (!due) continue;
+      nv.cond.autoFired.add(scene.id);
+      nv.cond.autoArmed.delete(scene.id);
+      const busy = nv.cond.playing || nv.cond.screen === "play" || nv.cond.screen === "spotplay" ||
+        (nv.cond.screen === "spot" && nv.cond.spotFrom === "add");
+      if (busy) { if (!nv.cond.autoPending) nv.cond.autoPending = scene.id; }
+      else condOpenScene(scene.id); // 再生画面へ自動遷移して再生開始（method=auto）
+      return; // 1回の判定で開くのは1場面だけ
+    }
+  }
   function condOpenScene(id) {
     const scene = condSceneById(id);
     if (!scene) return;
     nv.cond.sel = id; nv.cond.spotSel = null; nv.cond.screen = "play";
+    nv.cond.autoFired.add(id); nv.cond.autoArmed.delete(id);
+    if (nv.cond.autoPending === id) nv.cond.autoPending = null;
     nv.cond.nowLang = null; nv.cond.nowText = ""; nv.cond.nowSegs = null;
     nv.cond.elapsed = 0; nv.cond.total = condEstimate(condScript(scene), scene);
     nv.cond.playing = false; nv.cond.paused = nv.cond.method !== "auto";
@@ -1677,7 +1766,7 @@
     const rerender = () => { nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase); };
     if (act === "door") { condToggleWithTotal(() => { nv.cond.doors[t.dataset.scene] = v; }); condSaveSettings(); rerender(); }
     else if (act === "scene") { if (!e.target.closest("[data-act='door']")) condOpenScene(v); }
-    else if (act === "method") { nv.cond.method = v; rerender(); }
+    else if (act === "method") { nv.cond.method = v; nv.cond.autoArmed.clear(); nv.cond.autoPending = null; condSaveSettings(); rerender(); }
     else if (act === "lang") { nv.cond.langs[v] = !nv.cond.langs[v]; condSaveSettings(); rerender(); }
     else if (act === "spotlang") { condToggleWithTotal(() => { nv.cond.spotLangs[v] = !nv.cond.spotLangs[v]; }); nv.cond.spotLangTouched = true; condSaveSettings(); rerender(); }
     else if (act === "transfer") { condToggleWithTotal(() => {
@@ -2962,6 +3051,7 @@
     } else if (phase === "stopped" || phase === "end") {
       if (nv.spokenAnything) { cancelSpeech(); nv.spokenAnything = false; }
     }
+    condAutoCheck(loc, phase); // 車掌モード放送方法「自動」の位置連動（1.16.23）
     checkPoints(loc, phase); // 地点トリガー音声（別系統。フェーズ放送と重なっても鳴る。1.14.8）
     renderCond(loc, phase); // 車掌モード表示（1.16.0）
     nv.lastPhase = phase;
@@ -3208,5 +3298,5 @@
       if (b && ok && Number(b.dataset.idx) === idx) b.style.display = "";
     });
   };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel, _normGain: normGain, _condRange: condRange, _condAvailableFor: condAvailableFor, _condSaveSettings: condSaveSettings, _condRestoreSettings: condRestoreSettings, _condCfgKeys: condCfgKeys, _condPreSelection: condPreSelection, _condPreAutoItems: condPreAutoItems, _condSceneForPoint: condSceneForPoint, _condTransfer: condTransfer };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel, _normGain: normGain, _condRange: condRange, _condAvailableFor: condAvailableFor, _condSaveSettings: condSaveSettings, _condRestoreSettings: condRestoreSettings, _condCfgKeys: condCfgKeys, _condPreSelection: condPreSelection, _condPreAutoItems: condPreAutoItems, _condSceneForPoint: condSceneForPoint, _condTransfer: condTransfer, _condAutoCheck: condAutoCheck, _condOpenScene: condOpenScene };
 })();
