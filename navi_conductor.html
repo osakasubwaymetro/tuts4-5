@@ -4,7 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.4 -->
+<!-- version: 1.4.5 -->
+<!-- 1.4.5: 会社別スポットの追加・更新・削除で自動保存するようにした
+     （ユーザー報告）。従来は一覧に反映されるだけで「会社別設定を
+     保存する」を押すまでサーバーへ送られず、追加したスポットが
+     車掌タブレット側のスポット放送に出てこなかった。ポイントの
+     追加・更新（1.4.1）と同じく、合言葉が入っていれば直後に保存し、
+     結果をその場に出す。合言葉が無い時は未保存を赤字で出す。 -->
 <!-- 1.4.4: スポット放送カテゴリに「列車案内」「啓発案内等」を追加し4つに
      した（ユーザー指示、trainnavi.js 1.16.17）。並びは 到着・発車→
      列車案内→接続案内等→啓発案内等。内蔵スポットは遅延案内を列車案内
@@ -317,7 +323,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
 
 <div class="card">
   <h2>5. 会社別設定（再生順・扉開案内パーツ・スポット放送）</h2>
-  <div class="mut">会社ごとに、再生順・扉開扉方向案内の音声パーツ・スポット放送の内容を設定します。ここで変えた内容は、この欄の末尾の「会社別設定を保存する」（または「4. ポイント一覧」の「保存する」）でポイントと一緒に保存されます。スポットフォームが未入力でも、扉パーツや再生順だけ保存できます。未保存の下書きはリロードしても復元されます。再生順の既定は JR西日本式（言語ごとに 本編→乗換→扉開案内→初期設定啓発 を日本語・英語・中国語・韓国語の順、その後に追加スポット放送）です。</div>
+  <div class="mut">会社ごとに、再生順・扉開扉方向案内の音声パーツ・スポット放送の内容を設定します。スポットの追加・更新・削除は自動で保存されます。再生順・扉パーツの変更は、この欄の末尾の「会社別設定を保存する」（または「4. ポイント一覧」の「保存する」）でポイントと一緒に保存してください。スポットフォームが未入力でも、扉パーツや再生順だけ保存できます。未保存の下書きはリロードしても復元されます。再生順の既定は JR西日本式（言語ごとに 本編→乗換→扉開案内→初期設定啓発 を日本語・英語・中国語・韓国語の順、その後に追加スポット放送）です。</div>
   <div class="row">
     <div><label>会社</label><select id="cfgCompany" style="width:100%"><option value="">（会社を選んでください）</option></select></div>
     <div class="mut" id="cfgMsg" style="flex:2 1 260px"></div>
@@ -1741,12 +1747,21 @@ function renderCfgSpots() {
       <button class="sm ng" data-cfgspot-del="${esc(sp.id)}" type="button">削除</button></td></tr>`).join("")
       : `<tr><td class="mut" colspan="4">この会社のスポットはまだありません（内蔵スポットが鳴ります）</td></tr>`);
   tbl.querySelectorAll("[data-cfgspot-edit]").forEach(b => b.onclick = () => editCfgSpot(b.dataset.cfgspotEdit));
-  tbl.querySelectorAll("[data-cfgspot-del]").forEach(b => b.onclick = () => {
+  tbl.querySelectorAll("[data-cfgspot-del]").forEach(b => b.onclick = async () => {
     const cfg = cfgOf(company);
     cfg.spots = companySpots(company).filter(sp => sp.id !== b.dataset.cfgspotDel);
     if (cfgSpotEditingId === b.dataset.cfgspotDel) clearCfgSpotForm();
     renderCfgSpots(); renderSpotIdChoices(); saveCfgDraft();
-    $("cfgSpotMsg").textContent = "一覧から消しました（保存するまで反映されません）";
+    // 削除も自動保存（1.4.5）。保存し忘れで車掌側に残る事故を防ぐ
+    if ($("key").value) {
+      $("cfgSpotMsg").innerHTML = `<span class="mut">一覧から消しました。保存中…</span>`;
+      const ok = await saveAllWithCfg();
+      $("cfgSpotMsg").innerHTML = ok
+        ? `<span class="ok">一覧から消して保存しました。車掌モードへ反映されます。</span>`
+        : `<span class="ngt">一覧から消しましたが保存に失敗しました。下の「会社別設定を保存する」で再試行してください。</span>`;
+    } else {
+      $("cfgSpotMsg").innerHTML = `<span class="ngt">一覧から消しましたが、まだ保存されていません。合言葉を入れて下の「会社別設定を保存する」を押してください。</span>`;
+    }
   });
 }
 function updateCfgSpotModeUI() {
@@ -1810,7 +1825,18 @@ $("btnCfgSpotAdd").onclick = async () => {
   renderCfgSpots();
   renderSpotIdChoices();
   saveCfgDraft();
-  $("cfgSpotMsg").innerHTML = `<span class="ok">スポットを${i >= 0 ? "更新" : "追加"}しました（下の「会社別設定を保存する」で保存してください）</span>`;
+  // 追加・更新で自動保存（1.4.5）。ポイント（1.4.1）と同じく、保存
+  // し忘れで車掌タブレット側に出てこない事故を防ぐ。合言葉が
+  // 無ければ未保存を赤字で知らせる
+  if ($("key").value) {
+    $("cfgSpotMsg").innerHTML = `<span class="mut">スポットを${i >= 0 ? "更新" : "追加"}しました。保存中…</span>`;
+    const ok = await saveAllWithCfg();
+    $("cfgSpotMsg").innerHTML = ok
+      ? `<span class="ok">スポットを${i >= 0 ? "更新" : "追加"}して保存しました。車掌モードへ反映されます。</span>`
+      : `<span class="ngt">スポットを${i >= 0 ? "更新" : "追加"}しましたが保存に失敗しました。下の「会社別設定を保存する」で再試行してください。</span>`;
+  } else {
+    $("cfgSpotMsg").innerHTML = `<span class="ngt">スポットを${i >= 0 ? "更新" : "追加"}しましたが、まだ保存されていません。合言葉を入れて下の「会社別設定を保存する」を押してください。</span>`;
+  }
   $("btnCfgSpotAdd").disabled = false;
 };
 function renderCfg() {
