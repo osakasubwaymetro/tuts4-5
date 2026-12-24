@@ -1,4 +1,8 @@
-// trainnavi.js v1.16.11
+// trainnavi.js v1.16.12
+// 1.16.12: 再生中の設定変更を反映（ユーザー報告）。乗換パーツは設定に
+//        関係なく計画へ入っていたため、再生直前に現在の乗換ON/OFF・
+//        扉開（左/右/無し）・追加スポット言語で判定して飛ばす／入れる
+//        ようにした。総時間表示も切替に合わせて増減する。
 // 1.16.11: 日本語文未登録の車内放送でプレースホルダ文「地点放送の音声を
 //        再生します。」を表示していたのをやめ、路線・区間・種別／行先条件
 //        （例：JR大和路線 JR難波→今宮（普通・王寺行き））を表示する。
@@ -744,14 +748,14 @@
   }
   // スポット1件分を、指定した言語状態で鳴らす項目列にする。
   // 音声があれば音声、無ければテキスト読み上げ（どちらも無い言語は飛ばす）。
-  function condSpotItems(sp, langsState) {
+  function condSpotItems(sp, langsState, kind) {
     const items = [];
     for (const [lang] of COND_LANGS) {
       if (!langsState[lang]) continue;
       const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
       const displayText = condSpotText(sp, "ja") || sp.name; // 表示は日本語文（1.16.10）
-      if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText });
-      else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText });
+      if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText, kind, spotId: sp.id });
+      else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText, kind, spotId: sp.id });
     }
     return items;
   }
@@ -761,9 +765,45 @@
     for (const id of nv.cond.added[scene.id] || []) {
       if (excludeIds && excludeIds.has(id)) continue;
       const sp = condSpotById(id);
-      if (sp) items.push(...condSpotItems(sp, nv.cond.spotLangs));
+      // 全言語分を計画に入れ、再生直前に spotLangs で判定する（1.16.12）。
+      // 再生中に言語をONへ変えた場合も、未再生分から反映される。
+      if (sp) items.push(...condSpotItems(sp,
+        { ja: true, en: true, zh: true, ko: true }, "added").map(it => ({ ...it, sceneId: scene.id })));
     }
     return items;
+  }
+  // 再生直前の設定判定（1.16.12）。再生中のパーツ自体は止めず、
+  // 次に来るパーツから現在の設定（乗換・扉・追加スポット言語）を反映する。
+  function condItemAllowed(it) {
+    if (it.kind === "transfer") return !!nv.cond.transfer;
+    if (it.kind === "door") {
+      const scene = it.sceneId ? condSceneById(it.sceneId) : null;
+      return !!scene && condDoor(scene) === it.doorSide;
+    }
+    if (it.kind === "added") {
+      if (!nv.cond.spotLangs[it.lang]) return false;
+      return (nv.cond.added[it.sceneId] || []).includes(it.spotId);
+    }
+    return true;
+  }
+  // 未再生分（現在再生中を除く）のうち、現在の設定で鳴る分の見積もり。
+  // 設定切替時の総時間増減に使う。
+  function condSeqAllowedEstimate() {
+    const seq = nv.cond.seq;
+    if (!seq || seq.my !== nv.cond.tok) return null;
+    return seq.items.slice(seq.index).filter(condItemAllowed)
+      .reduce((sum, it) => sum + condItemsEstimate([it]), 0);
+  }
+  function condToggleWithTotal(apply) {
+    const before = condSeqAllowedEstimate();
+    apply();
+    const after = condSeqAllowedEstimate();
+    if (before !== null && after !== null && nv.cond.playing) {
+      nv.cond.total = Math.max(Math.round(nv.cond.elapsed) + 1,
+        nv.cond.total + Math.round(after - before));
+      const t = document.getElementById("taTime");
+      if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
+    }
   }
   function condItemsEstimate(items) {
     return items.reduce((sum, it) => {
@@ -786,7 +826,7 @@
     if (point) { // 地点放送の音源を使う場面（1.16.3）。扉開・乗り換え・言語選択は基本放送に適用しない
       const jaText = point.textJa || point.text || "";
       const ja = jaText ? [jaText] : [];
-      const addedJa = condAddedItems(scene).map(it => it.displayText || it.text).filter(Boolean);
+      const addedJa = condAddedItems(scene).filter(condItemAllowed).map(it => it.displayText || it.text).filter(Boolean);
       // 表示は「日：日本語文」「英：日本語文」形式（1.16.10）。行は音声／
       // 区間がある言語だけ出し、文は全言語とも日本語文を使う
       const avail = { ja: !!(point.audioUrl || point.audioJaUrl || jaText),
@@ -815,7 +855,7 @@
     const door = condDoor(scene);
     if (door === "left") ja.push("お出口は左側です。");
     if (door === "right") ja.push("お出口は右側です。");
-    return { ja, en, addedJa: condAddedItems(scene).map(it => it.displayText || it.text).filter(Boolean) };
+    return { ja, en, addedJa: condAddedItems(scene).filter(condItemAllowed).map(it => it.displayText || it.text).filter(Boolean) };
   }
   function condSpotScript(spot) {
     const jaText = condSpotText(spot, "ja");
@@ -838,7 +878,7 @@
     const jaLen = nv.cond.langs.ja ? script.ja.join("").length : 0;
     const enWords = nv.cond.langs.en ? script.en.join(" ").split(/\s+/).filter(Boolean).length : 0;
     let est = jaLen * 0.26 + enWords * 0.5 + condParts(script).length * PART_GAP;
-    if (scene) est += condItemsEstimate(condAddedItems(scene));
+    if (scene) est += condItemsEstimate(condAddedItems(scene).filter(condItemAllowed));
     else if (script.point) est += 30; // 地点音源の長さは読み込み後に実測へ置き換える
     return Math.max(6, Math.round(est));
   }
@@ -1054,7 +1094,6 @@
   // セット音声の言語開始フラグ区間、それも無ければ読み上げ文（日本語のみ）。
   function condPointPlan(scene, point) {
     const cfg = condCfg(point.company);
-    const doorSide = condDoor(scene);
     const flagOf = v => (typeof v === "number" && isFinite(v) && v > 0) ? v : null;
     const bounds = [{ lang: "ja", at: 0 },
       { lang: "en", at: flagOf(point.enStartSec) },
@@ -1079,27 +1118,30 @@
         const split = point["audio" + cap + "Url"];
         const text = point["text" + cap] || (lang === "ja" ? point.text || "" : "");
         const displayText = point.textJa || point.text || condPointLabel(point);
-        if (split) items.push({ url: split, from: null, to: null, lang, label: "本編", text, displayText });
+        if (split) items.push({ url: split, from: null, to: null, lang, label: "本編", text, displayText, kind: "main" });
         else {
           const seg = segOfLang(lang);
-          if (seg) items.push({ ...seg, lang, label: "本編", text, displayText });
+          if (seg) items.push({ ...seg, lang, label: "本編", text, displayText, kind: "main" });
           else if (lang === "ja" && text)
-            items.push({ tts: [text], lang, label: "本編", text, displayText });
+            items.push({ tts: [text], lang, label: "本編", text, displayText, kind: "main" });
         }
       } else if (kind === "transfer") {
         const url = point["audioTransfer" + cap + "Url"];
         const text = point["textTransfer" + cap] || "";
         const displayText = point.textTransferJa || "";
-        if (url) items.push({ url, from: null, to: null, lang, label: "乗換", text, displayText });
-        else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: "乗換", text, displayText });
+        // 乗換ON/OFFに関係なく計画へ入れ、再生直前に判定する（1.16.12）
+        if (url) items.push({ url, from: null, to: null, lang, label: "乗換", text, displayText, kind: "transfer" });
+        else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: "乗換", text, displayText, kind: "transfer" });
       } else if (kind === "door") {
-        if (doorSide !== "left" && doorSide !== "right") continue;
-        const part = cfg && cfg.door && cfg.door[doorSide] && cfg.door[doorSide][lang];
-        if (!part) continue; // 会社別パーツ未登録なら飛ばす（既存の鳴り方を変えない）
-        const jaPart = cfg.door[doorSide].ja;
-        const displayText = (jaPart && jaPart.text) || "";
-        if (part.audioUrl) items.push({ url: part.audioUrl, from: null, to: null, lang, label: "扉開案内", text: part.text || "", displayText });
-        else if (part.text) items.push({ tts: part.text.split(/(?<=。)/).filter(Boolean), lang, label: "扉開案内", text: part.text, displayText });
+        // 左右両方を計画へ入れ、再生直前に現在の扉設定で判定する（1.16.12）
+        for (const side of ["left", "right"]) {
+          const part = cfg && cfg.door && cfg.door[side] && cfg.door[side][lang];
+          if (!part) continue; // 会社別パーツ未登録なら飛ばす（既存の鳴り方を変えない）
+          const jaPart = cfg.door[side].ja;
+          const displayText = (jaPart && jaPart.text) || "";
+          if (part.audioUrl) items.push({ url: part.audioUrl, from: null, to: null, lang, label: "扉開案内", text: part.text || "", displayText, kind: "door", doorSide: side, sceneId: scene.id });
+          else if (part.text) items.push({ tts: part.text.split(/(?<=。)/).filter(Boolean), lang, label: "扉開案内", text: part.text, displayText, kind: "door", doorSide: side, sceneId: scene.id });
+        }
       } else if (kind === "spot") {
         // 初期設定啓発：区間登録時にスポット放送から選んだもの（spotIds）
         for (const id of point.spotIds || []) {
@@ -1107,8 +1149,8 @@
           if (!sp) continue;
           const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
           const displayText = condSpotText(sp, "ja") || sp.name;
-          if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText });
-          else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText });
+          if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText, kind: "spot" });
+          else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText, kind: "spot" });
         }
       }
     }
@@ -1151,7 +1193,7 @@
       return null;
     };
     // 総時間を実測に寄せる（音声は実長、読み上げは見積もり）
-    const est = items.reduce((sum, it) => {
+    const est = items.filter(condItemAllowed).reduce((sum, it) => {
       const d = durOf(it);
       return sum + (d ? d.dur : condItemsEstimate([it]));
     }, 0);
@@ -1159,10 +1201,15 @@
     const tEl = document.getElementById("taTime");
     if (tEl) tEl.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
     let i = 0;
+    nv.cond.seq = { items, index: 0, my };
     const next = () => {
       if (nv.cond.tok !== my) return;
+      // 再生直前に現在の設定で判定し、対象外パーツは飛ばす（1.16.12）
+      while (i < items.length && !condItemAllowed(items[i])) i++;
+      nv.cond.seq = { items, index: i, my };
       if (i >= items.length) { nv.cond.src = null; nv.speaking = false; nv.cond.playingSeq = false; onDone(); return; }
       const it = items[i++];
+      nv.cond.seq.index = i;
       condShowNow(it.lang, it.label && it.label !== "本編" ? `${it.label}${(it.displayText || it.text) ? "：" + (it.displayText || it.text) : ""}` : "");
       const d = durOf(it);
       if (d && nv.audio && nv.audio.state === "running") {
@@ -1200,7 +1247,7 @@
     (nv.cond.added[scene.id] || []).forEach(id => played.add(id));
     if (!items.length) { condShowNow(null, ""); condFinish(); return; }
     nv.cond.total = Math.max(nv.cond.total,
-      Math.round(nv.cond.elapsed + condItemsEstimate(items)));
+      Math.round(nv.cond.elapsed + condItemsEstimate(items.filter(condItemAllowed))));
     condPlayItems(items, my, () => condPlayAdded(scene, my, played));
   }
   async function condPlayPoint(scene, script, my) {
@@ -1305,12 +1352,12 @@
     if (!t) return;
     const act = t.dataset.act, v = t.dataset.v;
     const rerender = () => { nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase); };
-    if (act === "door") { nv.cond.doors[t.dataset.scene] = v; rerender(); }
+    if (act === "door") { condToggleWithTotal(() => { nv.cond.doors[t.dataset.scene] = v; }); rerender(); }
     else if (act === "scene") { if (!e.target.closest("[data-act='door']")) condOpenScene(v); }
     else if (act === "method") { nv.cond.method = v; rerender(); }
     else if (act === "lang") { nv.cond.langs[v] = !nv.cond.langs[v]; rerender(); }
-    else if (act === "spotlang") { nv.cond.spotLangs[v] = !nv.cond.spotLangs[v]; nv.cond.spotLangTouched = true; rerender(); }
-    else if (act === "transfer") { nv.cond.transfer = v === "1"; rerender(); }
+    else if (act === "spotlang") { condToggleWithTotal(() => { nv.cond.spotLangs[v] = !nv.cond.spotLangs[v]; }); nv.cond.spotLangTouched = true; rerender(); }
+    else if (act === "transfer") { condToggleWithTotal(() => { nv.cond.transfer = v === "1"; }); rerender(); }
     else if (act === "trainsel") { closeNavi(); }
     else if (act === "end") { setConductor(false); }
     else if (act === "spotmain") { nv.cond.spotFrom = "main"; nv.cond.screen = "spot"; rerender(); }
@@ -1330,7 +1377,7 @@
           }
           // 追加したら総時間にも足す（1.16.4／1.16.9）
           const sp = condSpotById(v);
-          if (sp) nv.cond.total += Math.round(condItemsEstimate(condSpotItems(sp, nv.cond.spotLangs)));
+          if (sp) nv.cond.total += Math.round(condItemsEstimate(condAddedItems({ id: nv.cond.sel }).filter(it => it.spotId === v && condItemAllowed(it))));
         }
         nv.cond.screen = "play";
         if (nv.cond.playing) condStartTimer(); // 選択画面から戻ったらタイマー再開（1.16.4）
@@ -1343,7 +1390,7 @@
       const sp = condSpotById(v);
       if (sp && added.includes(v))
         nv.cond.total = Math.max(nv.cond.elapsed + 1,
-          nv.cond.total - Math.round(condItemsEstimate(condSpotItems(sp, nv.cond.spotLangs))));
+          nv.cond.total - Math.round(condItemsEstimate(condAddedItems({ id: nv.cond.sel }).filter(it => it.spotId === v && condItemAllowed(it)))));
       rerender();
     }
     else if (act === "pause") {
