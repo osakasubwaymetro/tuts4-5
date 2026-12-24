@@ -4,7 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.3.0 -->
+<!-- version: 1.3.1 -->
+<!-- 1.3.1: 再生ボタンの横にダウンロードボタンを追加（ユーザー要望）。
+     一覧の再生ボタン横、一覧の各音声URL行、セット音声の試聴プレイヤー横、
+     言語別・乗換・扉パーツ・スポットの「設定中」表示横、会社別スポット
+     一覧の各言語音声に置き、クリックで音声ファイルを保存できる
+     （blob経由、取得できない時は別タブで開く）。ファイル名は
+     路線_手前駅_次駅_種別・言語 など。データ・保存形式は変更なし。 -->
 <!-- 1.3.0: スポット放送まわりの仕様変更（ユーザー要望、trainnavi.js 1.16.9）。
      区間音声の入力は 日本語・英語・中国語・韓国語（本編）、乗換日本語・
      乗換英語・乗換中国語・乗換韓国語、初期設定啓発（スポット放送から選択）
@@ -249,6 +255,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div style="flex:2 1 260px"><label>言語開始位置（秒。セット音声の「ここからは英語／中国語／韓国語」の位置。空欄の言語は区間なし。全部空欄なら分割なし＝常に最後まで再生。新しい音声ファイルを上げると外れます）</label>
       <div class="row" style="align-items:center">
         <div style="flex:1 1 220px"><audio id="fAudioPreview" controls preload="metadata" style="width:100%;display:none"></audio></div>
+        <div style="flex:0 0 auto" id="previewDl"></div>
       </div>
       <div class="row" style="margin-top:4px;align-items:center">
         <div style="flex:0 0 70px">英語開始</div>
@@ -706,9 +713,9 @@ function renderList() {
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>`).join("")}${LANGS.filter(([k, cap]) => p["text" + cap]).map(([k, cap, label]) => `<br><span class="mut">${label}テキスト: ${esc(p["text" + cap])}</span>`).join("")}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}: ${esc(p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap])}</span>`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}_セット音声`)}` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>${dlBtnHtml(p["audio" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_${label}`)}`).join("")}${LANGS.filter(([k, cap]) => p["text" + cap]).map(([k, cap, label]) => `<br><span class="mut">${label}テキスト: ${esc(p["text" + cap])}</span>`).join("")}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}: ${esc(p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap])}</span>${p["audioTransfer" + cap + "Url"] ? dlBtnHtml(p["audioTransfer" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_乗換${label}`) : ""}`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
-      <td style="white-space:nowrap">${(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button> ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
+      <td style="white-space:nowrap">${(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
   renderMarkers();
 }
@@ -719,6 +726,47 @@ function pointAudioUrl(url) { // Drive共有リンクは直リンクに変換（
     || s.match(/drive\.usercontent\.google\.com\/download\?[^#]*\bid=([\w-]+)/);
   return m ? `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t` : s;
 }
+
+/* 音声ダウンロード（1.3.1）。再生ボタンの横の「⬇ ダウンロード」で保存する。
+   fetch して blob 経由で保存し（CORS 可の Worker 配信が対象）、
+   取得できない時は別タブで開く形にフォールバックする。 */
+function dlFileName(base, url) {
+  let ext = "";
+  try { const m = new URL(pointAudioUrl(url), location.href).pathname.match(/\.(mp3|m4a|wav|ogg|aac)$/i); if (m) ext = "." + m[1].toLowerCase(); } catch (e) {}
+  const name = String(base || "audio").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "") || "audio";
+  return name + (ext || ".mp3");
+}
+function dlBtnHtml(url, base) {
+  return url ? ` <button class="sm sub" data-dl-url="${esc(url)}" data-dl-name="${esc(dlFileName(base, url))}" type="button" title="この音声ファイルをダウンロード">⬇ ダウンロード</button>` : "";
+}
+async function downloadAudio(url, filename, btn) {
+  const target = pointAudioUrl(url);
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
+  try {
+    const r = await fetch(target);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const blob = await r.blob();
+    const obj = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = obj; a.download = filename || dlFileName("audio", url);
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(obj), 4000);
+  } catch (e) {
+    window.open(target, "_blank", "noopener");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = old || "⬇ ダウンロード"; }
+  }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-dl-url]");
+  if (b) downloadAudio(b.dataset.dlUrl, b.dataset.dlName, b);
+});
+function formSectionBase() {
+  const parts = [$("fRoute") && $("fRoute").value, $("fFrom") && $("fFrom").value, $("fTo") && $("fTo").value].filter(Boolean);
+  return parts.length ? parts.join("_") : "車内放送";
+}
+
 function stopListAudio() {
   if (playAudio) { try { playAudio.pause(); } catch (e) {} playAudio = null; }
   try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
@@ -765,8 +813,10 @@ $("tbl").addEventListener("click", e => {
 function setFormAudio(url, label) {
   formAudioUrl = url || "";
   $("audioMsg").innerHTML = formAudioUrl
-    ? `<span class="ok">設定中:</span> ${esc(label || formAudioUrl)} <button class="sm sub" id="btnAudioClear" type="button">外す</button>`
+    ? `<span class="ok">設定中:</span> ${esc(label || formAudioUrl)}${dlBtnHtml(formAudioUrl, formSectionBase() + "_セット音声")} <button class="sm sub" id="btnAudioClear" type="button">外す</button>`
     : "音声ファイルは未設定です";
+  const pd = $("previewDl");
+  if (pd) pd.innerHTML = formAudioUrl ? dlBtnHtml(formAudioUrl, formSectionBase() + "_セット音声") : "";
   const b = $("btnAudioClear");
   if (b) b.onclick = () => { $("fAudioFile").value = ""; setFormAudio(""); };
   const pv = $("fAudioPreview");
@@ -809,7 +859,7 @@ function setLangAudio(lang, url, label) {
   const [, cap, name] = LANGS.find(([k]) => k === lang);
   formLangAudioUrl[lang] = url || "";
   $("audio" + cap + "Msg").innerHTML = formLangAudioUrl[lang]
-    ? `<span class="ok">設定中:</span> ${esc(label || formLangAudioUrl[lang])} <button class="sm sub" id="btnAudio${cap}Clear" type="button">外す</button>`
+    ? `<span class="ok">設定中:</span> ${esc(label || formLangAudioUrl[lang])}${dlBtnHtml(formLangAudioUrl[lang], formSectionBase() + "_" + name)} <button class="sm sub" id="btnAudio${cap}Clear" type="button">外す</button>`
     : `${name}音声は未設定です`;
   const b = $("btnAudio" + cap + "Clear");
   if (b) b.onclick = () => { $("fAudio" + cap + "File").value = ""; setLangAudio(lang, ""); };
@@ -835,7 +885,7 @@ function setTransferAudio(lang, url, label) {
   const [, cap, name] = LANGS.find(([k]) => k === lang);
   formTransferAudioUrl[lang] = url || "";
   $("audioTransfer" + cap + "Msg").innerHTML = formTransferAudioUrl[lang]
-    ? `<span class="ok">設定中:</span> ${esc(label || formTransferAudioUrl[lang])} <button class="sm sub" id="btnAudioTransfer${cap}Clear" type="button">外す</button>`
+    ? `<span class="ok">設定中:</span> ${esc(label || formTransferAudioUrl[lang])}${dlBtnHtml(formTransferAudioUrl[lang], formSectionBase() + "_乗換" + name)} <button class="sm sub" id="btnAudioTransfer${cap}Clear" type="button">外す</button>`
     : `乗換${name}音声は未設定です`;
   const b = $("btnAudioTransfer" + cap + "Clear");
   if (b) b.onclick = () => { $("fAudioTransfer" + cap + "File").value = ""; setTransferAudio(lang, ""); };
@@ -1354,7 +1404,7 @@ function setCfgDoorAudio(side, lang, url, label) {
   const [, cap, name] = LANGS.find(([k]) => k === lang);
   cfgDoorAudioUrl[side][lang] = url || "";
   $("cfgDoor" + Side + cap + "Msg").innerHTML = url
-    ? `<span class="ok">設定中:</span> ${esc(label || url)} <button class="sm sub" id="btnCfgDoor${Side}${cap}Clear" type="button">外す</button>`
+    ? `<span class="ok">設定中:</span> ${esc(label || url)}${dlBtnHtml(url, `${cfgCompanyName() || "会社"}_扉${side === "left" ? "左" : "右"}_${name}`)} <button class="sm sub" id="btnCfgDoor${Side}${cap}Clear" type="button">外す</button>`
     : "未設定です";
   const b = $("btnCfgDoor" + Side + cap + "Clear");
   if (b) b.onclick = () => { $("cfgDoor" + Side + cap + "File").value = ""; setCfgDoorAudio(side, lang, ""); syncCfgDoor(); };
@@ -1411,7 +1461,7 @@ function setCfgSpotAudio(lang, url, label) {
   const [, cap, name] = LANGS.find(([k]) => k === lang);
   cfgSpotAudioUrl[lang] = url || "";
   $("cfgSpot" + cap + "Msg").innerHTML = url
-    ? `<span class="ok">設定中:</span> ${esc(label || url)} <button class="sm sub" id="btnCfgSpot${cap}Clear" type="button">外す</button>`
+    ? `<span class="ok">設定中:</span> ${esc(label || url)}${dlBtnHtml(url, `${cfgCompanyName() || "会社"}_${($("cfgSpotName") && $("cfgSpotName").value.trim()) || "スポット"}_${name}`)} <button class="sm sub" id="btnCfgSpot${cap}Clear" type="button">外す</button>`
     : `${name}音声は未設定です`;
   const b = $("btnCfgSpot" + cap + "Clear");
   if (b) b.onclick = () => { $("cfgSpot" + cap + "File").value = ""; setCfgSpotAudio(lang, ""); };
@@ -1438,7 +1488,7 @@ function renderCfgSpots() {
       <td>${esc(sp.name || sp.id)}</td>
       <td>${sp.tab === "conn" ? "接続案内等" : "到着・発車"}</td>
       <td>${LANGS.filter(([k]) => (sp.audio && sp.audio[k]) || (sp.text && sp.text[k]))
-        .map(([k, , label]) => `${label}: ${esc((sp.audio && sp.audio[k]) || sp.text[k])}`).join("<br>") || "—"}</td>
+        .map(([k, , label]) => `${label}: ${esc((sp.audio && sp.audio[k]) || sp.text[k])}${sp.audio && sp.audio[k] ? dlBtnHtml(sp.audio[k], `${company}_${sp.name || sp.id}_${label}`) : ""}`).join("<br>") || "—"}</td>
       <td style="white-space:nowrap"><button class="sm sub" data-cfgspot-edit="${esc(sp.id)}" type="button">編集</button>
       <button class="sm ng" data-cfgspot-del="${esc(sp.id)}" type="button">削除</button></td></tr>`).join("")
       : `<tr><td class="mut" colspan="4">この会社のスポットはまだありません（内蔵スポットが鳴ります）</td></tr>`);

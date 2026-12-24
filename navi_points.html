@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.6 -->
+<!-- version: 1.3.7 -->
+<!-- 1.3.7: 再生ボタンの横にダウンロードボタンを追加（ユーザー要望）。
+     一覧の再生ボタン横と、フォームの「設定中」表示横に置き、クリックで
+     音声ファイルを保存できる（blob経由、取得できない時は別タブで開く）。
+     ファイル名は 路線_手前駅_次駅。データ・保存形式は変更なし。 -->
 <!-- 1.3.6: 乗換の言語別音声・テキスト（audioTransferJaUrl 等）、初期設定
      啓発の選択（spotIds）、会社別設定（condConfig）も編集・保存時に
      消さず保持するだけ（地点放送のUI・動作は不変）。設定は車内放送
@@ -400,7 +404,7 @@ function renderList() {
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
       <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
-      <td style="white-space:nowrap">${(p.audioUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button> ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
+      <td style="white-space:nowrap">${(p.audioUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
   renderMarkers();
 }
@@ -411,6 +415,47 @@ function pointAudioUrl(url) { // Drive共有リンクは直リンクに変換（
     || s.match(/drive\.usercontent\.google\.com\/download\?[^#]*\bid=([\w-]+)/);
   return m ? `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t` : s;
 }
+
+/* 音声ダウンロード（1.3.7）。再生ボタンの横の「⬇ ダウンロード」で保存する。
+   fetch して blob 経由で保存し（CORS 可の Worker 配信が対象）、
+   取得できない時は別タブで開く形にフォールバックする。 */
+function dlFileName(base, url) {
+  let ext = "";
+  try { const m = new URL(pointAudioUrl(url), location.href).pathname.match(/\.(mp3|m4a|wav|ogg|aac)$/i); if (m) ext = "." + m[1].toLowerCase(); } catch (e) {}
+  const name = String(base || "audio").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "") || "audio";
+  return name + (ext || ".mp3");
+}
+function dlBtnHtml(url, base) {
+  return url ? ` <button class="sm sub" data-dl-url="${esc(url)}" data-dl-name="${esc(dlFileName(base, url))}" type="button" title="この音声ファイルをダウンロード">⬇ ダウンロード</button>` : "";
+}
+async function downloadAudio(url, filename, btn) {
+  const target = pointAudioUrl(url);
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
+  try {
+    const r = await fetch(target);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const blob = await r.blob();
+    const obj = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = obj; a.download = filename || dlFileName("audio", url);
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(obj), 4000);
+  } catch (e) {
+    window.open(target, "_blank", "noopener");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = old || "⬇ ダウンロード"; }
+  }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-dl-url]");
+  if (b) downloadAudio(b.dataset.dlUrl, b.dataset.dlName, b);
+});
+function formSectionBase() {
+  const parts = [$("fRoute") && $("fRoute").value, $("fFrom") && $("fFrom").value, $("fTo") && $("fTo").value].filter(Boolean);
+  return parts.length ? parts.join("_") : "地点放送";
+}
+
 function stopListAudio() {
   if (playAudio) { try { playAudio.pause(); } catch (e) {} playAudio = null; }
   try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
@@ -456,7 +501,7 @@ $("tbl").addEventListener("click", e => {
 function setFormAudio(url, label) {
   formAudioUrl = url || "";
   $("audioMsg").innerHTML = formAudioUrl
-    ? `<span class="ok">設定中:</span> ${esc(label || formAudioUrl)} <button class="sm sub" id="btnAudioClear" type="button">外す</button>`
+    ? `<span class="ok">設定中:</span> ${esc(label || formAudioUrl)}${dlBtnHtml(formAudioUrl, formSectionBase())} <button class="sm sub" id="btnAudioClear" type="button">外す</button>`
     : "音声ファイルは未設定です";
   const b = $("btnAudioClear");
   if (b) b.onclick = () => { $("fAudioFile").value = ""; setFormAudio(""); };
