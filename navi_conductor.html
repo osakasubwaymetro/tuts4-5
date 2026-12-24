@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.5 -->
+<!-- version: 1.4.6 -->
+<!-- 1.4.6: スポット放送の内蔵文を削除（ユーザー指示、trainnavi.js
+     1.16.21）。初期設定啓発の選択肢は登録音声のあるスポットだけ出し、
+     音声未登録の内蔵項目は出さない。選択済みで音声が無いものは
+     外せるよう「（音声未登録）」で残す。 -->
 <!-- 1.4.5: 会社別スポットの追加・更新・削除で自動保存するようにした
      （ユーザー報告）。従来は一覧に反映されるだけで「会社別設定を
      保存する」を押すまでサーバーへ送られず、追加したスポットが
@@ -404,7 +408,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
         <div class="mut" id="cfgDoorRightKoMsg">未設定です</div>
       </div>
   <h2 style="margin-top:14px">スポット放送（会社ごと）</h2>
-  <div class="mut">この会社で使うスポット放送の内容です。カテゴリは「到着・発車」（扉開案内・ドアの手動扱い・半自動ドア発車・段差注意喚起・半自動扉開案内など）・「列車案内」・「接続案内等」・「啓発案内等」の4つです。内蔵スポットと同じ名前で登録すると、内蔵の代わりにこちらが鳴ります。区間の初期設定啓発もここから選びます。</div>
+  <div class="mut">この会社で使うスポット放送の内容です。カテゴリは「到着・発車」（扉開案内・ドアの手動扱い・半自動ドア発車・段差注意喚起・半自動扉開案内など）・「列車案内」・「接続案内等」・「啓発案内等」の4つです。内蔵スポットと同じ名前で登録すると、その名前のスポットとしてこちらが鳴ります。音声を登録したスポットだけが車掌側に出ます。区間の初期設定啓発もここから選びます。</div>
   <div class="scroll"><table id="cfgSpotTbl"></table></div>
   <div class="row">
     <div><label>スポット名</label><input id="cfgSpotName" autocomplete="off" placeholder="例: 初期設定啓発" style="width:100%"></div>
@@ -1575,11 +1579,10 @@ async function saveAllWithCfg() {
     return false;
   } finally { btns.forEach(b => b.disabled = false); }
 }
-/* 区間フォームの初期設定啓発の選択肢（会社別スポット＋内蔵）。
-   会社別設定に音声が登録済みの項目は「（内蔵）」ではなく、登録言語つきで
-   「（音声登録済み：日本語・英語）」と出す（1.4.3）。左／右扉開案内は
-   会社別スポットではなく扉パーツ（condConfig.door）側に登録されるため、
-   そちらも見る。再生側（trainnavi.js）も同じ取り込みで登録音声を優先する。 */
+/* 区間フォームの初期設定啓発の選択肢。登録音声のあるスポットだけ出す
+   （内蔵文は削除済み。1.4.6）。左／右扉開案内は会社別スポットではなく
+   扉パーツ（condConfig.door）側に登録されるため、そちらも見る。
+   選択済みで音声が無いものは、外せるよう「（音声未登録）」で残す。 */
 function spotAudioLabel(audio) {
   const langs = LANGS.filter(([lang]) => audio && audio[lang]).map(([, , name]) => name);
   return langs.length ? `（音声登録済み：${langs.join("・")}）` : "";
@@ -1596,18 +1599,24 @@ function renderSpotIdChoices() {
     for (const [lang] of LANGS) if (parts[lang] && parts[lang].audioUrl) audio[lang] = parts[lang].audioUrl;
     return audio;
   };
-  const comp = companySpots(company).map(sp => {
+  const compAll = companySpots(company).map(sp => {
     // 会社別スポットで未登録の言語は扉パーツで補われる（trainnavi.js と同じ）
     const audio = { ...((sp.id === "left" || sp.id === "right") ? doorAudio(sp.id) : null), ...(sp.audio || {}) };
-    return [sp.id, (sp.name || sp.id) + spotAudioLabel(audio)];
+    return [sp.id, (sp.name || sp.id) + spotAudioLabel(audio), !!spotAudioLabel(audio)];
   });
-  const ids = new Set(comp.map(([id]) => id));
-  const all = [...comp, ...BUILTIN_SPOTS.filter(([id]) => !ids.has(id)).map(([id, , name]) => {
-    const label = (id === "left" || id === "right") ? spotAudioLabel(doorAudio(id)) : "";
-    return [id, name + (label || "（内蔵）")];
-  })];
+  const comp = compAll.filter(([, , has]) => has).map(([id, name]) => [id, name]);
+  const ids = new Set(compAll.map(([id]) => id));
+  const builtin = BUILTIN_SPOTS.filter(([id]) => !ids.has(id))
+    .map(([id, , name]) => [id, name + spotAudioLabel(doorAudio(id)), !!spotAudioLabel(doorAudio(id))])
+    .filter(([, , has]) => has).map(([id, name]) => [id, name]);
+  const all = [...comp, ...builtin];
+  const nameOf = id => (compAll.find(([x]) => x === id) || BUILTIN_SPOTS.find(([x]) => x === id) || [id, id])[1];
   const extras = selSpotIds.filter(id => !all.some(([x]) => x === id));
-  box.innerHTML = [...all, ...extras.map(id => [id, id + "（未登録）"])].map(([id, name]) =>
+  if (!all.length && !extras.length) {
+    box.innerHTML = `<span class="mut">登録音声のあるスポット放送がありません（下の「5. 会社別設定」で追加してください）</span>`;
+    return;
+  }
+  box.innerHTML = [...all, ...extras.map(id => [id, nameOf(id) + "（音声未登録）"])].map(([id, name]) =>
     `<label class="condchip"><input type="checkbox" value="${esc(id)}"${selSpotIds.includes(id) ? " checked" : ""}>${esc(name)}</label>`).join("");
   box.querySelectorAll("input[type=checkbox]").forEach(cb => cb.addEventListener("change", () => {
     selSpotIds = [...box.querySelectorAll("input:checked")].map(x => x.value);
@@ -1745,7 +1754,7 @@ function renderCfgSpots() {
         .map(([k, , label]) => `${label}音声: ${esc(sp.audio[k])}${dlBtnHtml(sp.audio[k], `${company}_${sp.name || sp.id}_${label}`)}`).join("<br>") || (sp.text && sp.text.ja ? "" : "—")}</td>
       <td style="white-space:nowrap"><button class="sm sub" data-cfgspot-edit="${esc(sp.id)}" type="button">編集</button>
       <button class="sm ng" data-cfgspot-del="${esc(sp.id)}" type="button">削除</button></td></tr>`).join("")
-      : `<tr><td class="mut" colspan="4">この会社のスポットはまだありません（内蔵スポットが鳴ります）</td></tr>`);
+      : `<tr><td class="mut" colspan="4">この会社のスポットはまだありません</td></tr>`);
   tbl.querySelectorAll("[data-cfgspot-edit]").forEach(b => b.onclick = () => editCfgSpot(b.dataset.cfgspotEdit));
   tbl.querySelectorAll("[data-cfgspot-del]").forEach(b => b.onclick = async () => {
     const cfg = cfgOf(company);

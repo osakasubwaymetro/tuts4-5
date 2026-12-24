@@ -1,4 +1,9 @@
-// trainnavi.js v1.16.20
+// trainnavi.js v1.16.21
+// 1.16.21: スポット放送の内蔵文を削除（ユーザー指示）。内蔵スポットは
+//        名前とカテゴリだけ残し、合成読み上げ用の文は持たない。
+//        登録音声（会社別スポット・扉パーツ）があるスポット／言語だけ
+//        鳴らし、音声未登録のスポットは選択一覧に出さない。初期設定
+//        啓発（spotIds）や扉開スポットでも未登録言語は鳴らさない。
 // 1.16.20: 走行位置図（列車の詳細）の Train Navi ボタンの下に「車掌タブレット」
 //        ボタンを追加（ユーザー指示）。押すと開始画面（音声URL入力）を飛ばして
 //        その列車で直接車掌モードを開く。表示条件は従来の車掌ボタンと同じで、
@@ -646,18 +651,20 @@
   const COND_SPOT_TABS = [["arrdep", "到着・発車"], ["train", "列車案内"],
     ["conn", "接続案内等"], ["aware", "啓発案内等"]];
   const condSpotTab = t => COND_SPOT_TABS.some(([k]) => k === t) ? t : "arrdep";
+  // 内蔵スポットは名前とカテゴリだけ（内蔵文は削除済み。1.16.21）。
   // 会社別スポット（condConfig、navi_conductor.html で会社ごとに追加）が
-  // 同じ id であればそちらが優先される。
+  // 同じ id であればそちらが優先される。登録音声が無いスポットは
+  // 選択一覧に出さず、鳴らさない。
   const COND_SPOTS = [
-    { id: "left",    tab: "arrdep", name: "左扉開案内",     text: "お出口は左側です。", textEn: "The doors on the left side will open." },
-    { id: "right",   tab: "arrdep", name: "右扉開案内",     text: "お出口は右側です。", textEn: "The doors on the right side will open." },
-    { id: "manual",  tab: "arrdep", name: "ドアの手動扱い", text: "ドアは自動では開きません。ドア横のボタンを押して、ドアをお開けください。", textEn: "The doors will not open automatically. Please press the button beside the door to open it." },
-    { id: "semiDep", tab: "arrdep", name: "半自動ドア発車", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。", textEn: "The doors may open automatically. Please be careful if you are standing near the doors." },
-    { id: "step",    tab: "arrdep", name: "段差注意喚起",   text: "足元にご注意ください。", textEn: "Please watch your step." },
-    { id: "semiOpen",tab: "arrdep", name: "半自動扉開案内", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。", textEn: "The doors may open automatically. Please be careful if you are standing near the doors." },
-    { id: "transfer",tab: "conn",  name: "乗り換え案内",   text: "お乗り換えのお客様は、ご注意ください。", textEn: "Please be careful when transferring." },
-    { id: "delay",   tab: "train",  name: "遅延案内",       text: "この電車は遅れて運転しております。ご迷惑をおかけいたします。", textEn: "This train is delayed. We apologize for the inconvenience." },
-    { id: "crowd",   tab: "aware",  name: "混雑案内",       text: "車内が混み合っております。奥の方へお進みください。", textEn: "The train is crowded. Please move toward the center of the car." },
+    { id: "left",    tab: "arrdep", name: "左扉開案内" },
+    { id: "right",   tab: "arrdep", name: "右扉開案内" },
+    { id: "manual",  tab: "arrdep", name: "ドアの手動扱い" },
+    { id: "semiDep", tab: "arrdep", name: "半自動ドア発車" },
+    { id: "step",    tab: "arrdep", name: "段差注意喚起" },
+    { id: "semiOpen",tab: "arrdep", name: "半自動扉開案内" },
+    { id: "transfer",tab: "conn",  name: "乗り換え案内" },
+    { id: "delay",   tab: "train",  name: "遅延案内" },
+    { id: "crowd",   tab: "aware",  name: "混雑案内" },
   ];
   const COND_LANGS = [["ja", "日本語"], ["en", "英語"], ["zh", "中国語"], ["ko", "韓国語"]];
   function condInit() {
@@ -811,14 +818,14 @@
   }
   // 内蔵スポット＋会社別スポット（同じ id は会社別が優先）。
   // 左／右扉開案内は、会社別設定の扉パーツ（condConfig.door）を
-  // スポット項目へ取り込む（1.16.13）。登録音声があれば単独・追加
-  // スポットでもそれを鳴らし、未登録の言語は内蔵文で補う。
+  // スポット項目へ取り込む（1.16.13）。登録音声がある言語だけ鳴らし、
+  // 未登録の言語は鳴らさない（内蔵文は削除済み。1.16.21）。
   function condAllSpots(company) {
     const cfg = condCfg(company);
     const doorSpot = sp => {
       const parts = cfg && cfg.door && cfg.door[sp.id];
       if (!parts) return sp;
-      const audio = {}, texts = { ja: sp.text || "", en: sp.textEn || "" };
+      const audio = {}, texts = {};
       for (const [lang] of COND_LANGS) {
         const part = parts[lang];
         if (!part) continue;
@@ -833,7 +840,7 @@
       return {
         id: sp.id, tab: condSpotTab(sp.tab),
         name: sp.name || sp.id, company: true,
-        // 会社別スポットで未登録の言語は扉パーツ／内蔵文で補う
+        // 会社別スポットで未登録の言語は扉パーツで補う（文は表示用）
         audio: { ...(withDoor ? withDoor.audio : {}), ...(sp.audio || {}) },
         texts: { ...(withDoor ? withDoor.texts : {}), ...(sp.text || {}) },
       };
@@ -853,8 +860,12 @@
   function condSpotAudio(sp, lang) {
     return (sp && sp.audio && sp.audio[lang]) || "";
   }
+  // 登録音声が1言語でもあるか（無いスポットは一覧に出さない。1.16.21）
+  function condSpotHasAudio(sp) {
+    return COND_LANGS.some(([lang]) => condSpotAudio(sp, lang));
+  }
   // スポット1件分を、指定した言語状態で鳴らす項目列にする。
-  // 音声があれば音声、無ければテキスト読み上げ（どちらも無い言語は飛ばす）。
+  // 登録音声がある言語だけ鳴らす（内蔵文の読み上げはしない。1.16.21）。
   function condSpotItems(sp, langsState, kind) {
     const items = [];
     for (const [lang] of COND_LANGS) {
@@ -862,7 +873,6 @@
       const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
       const displayText = condSpotText(sp, "ja") || sp.name; // 表示は日本語文（1.16.10）
       if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText, kind, spotId: sp.id });
-      else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText, kind, spotId: sp.id });
     }
     return items;
   }
@@ -968,9 +978,8 @@
     const jaText = condSpotText(spot, "ja");
     const avail = {};
     for (const [lang] of COND_LANGS)
-      avail[lang] = !!(condSpotAudio(spot, lang) || condSpotText(spot, lang));
-    return { ja: [jaText].filter(Boolean),
-             en: [condSpotText(spot, "en")].filter(Boolean), addedJa: [],
+      avail[lang] = !!condSpotAudio(spot, lang);
+    return { ja: [], en: [], addedJa: [],
              texts: jaText ? { ja: jaText, en: jaText, zh: jaText, ko: jaText } : null, avail };
   }
   // 合成文の基本放送だけ（追加スポットは基本放送の後に別途流す。1.16.9）
@@ -1024,7 +1033,7 @@
   }
   function condSpotOverlayHtml() {
     const added = nv.cond.sel ? (nv.cond.added[nv.cond.sel] || []) : [];
-    const items = condAllSpots().filter(x => x.tab === nv.cond.spotTab).map(sp => {
+    const items = condAllSpots().filter(x => x.tab === nv.cond.spotTab && condSpotHasAudio(x)).map(sp => {
       const dis = nv.cond.spotFrom === "add" && (added.includes(sp.id) || added.length >= 2);
       return `<button type="button" class="ta-spotitem" data-act="spotpick" data-v="${sp.id}" ${dis ? "disabled" : ""}>${esc(sp.name)}</button>`;
     }).join("");
@@ -1034,7 +1043,7 @@
         ${COND_SPOT_TABS.map(([k, label]) =>
           `<button type="button" class="${nv.cond.spotTab === k ? "on" : ""}" data-act="spottab" data-v="${k}">${label}</button>`).join("")}
       </div>
-      <div class="ta-spotlist">${items}</div></div></div>`;
+      <div class="ta-spotlist">${items || `<div style="color:#fff;padding:8px">登録音声のあるスポット放送がありません</div>`}</div></div></div>`;
   }
   function condVolOverlayHtml() {
     if (!nv.cond.volOpen) return "";
@@ -1291,7 +1300,6 @@
           const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
           const displayText = condSpotText(sp, "ja") || sp.name;
           if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText, kind: "spot" });
-          else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText, kind: "spot" });
         }
       }
     }
@@ -1417,7 +1425,7 @@
         : { ja: true, en: false, zh: false, ko: false };
       const items = condSpotItems(spot, langs);
       if (items.length) condPlayItems(items, my, () => condFinish());
-      else { condSetNowSegs(condSyntheticSegs(script)); say(condParts(script)); }
+      else condFinish(); // 登録音声が無い言語だけの時は鳴らさない（1.16.21）
     } else if (script.point) condPlayPoint(scene, script, my);
     else {
       condSetNowSegs(condSyntheticSegs(script));
