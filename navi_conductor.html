@@ -4,7 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.1 -->
+<!-- version: 1.4.2 -->
+<!-- 1.4.2: 会社別設定だけでも保存できるようにした。扉パーツ等だけ設定して
+     保存しても、新規スポットフォームが未入力なら無視して保存を通す。
+     スポット名だけ／内容だけの入力途中は、会社別設定は保存しつつ
+     フォームを残して警告する。名前と内容が揃っていれば保存時に
+     スポットへ取り込む。会社別設定欄の末尾にも保存ボタンを置いた。
+     未保存の会社別設定・スポットフォームは下書きとしてブラウザに残し、
+     リロード後に復元する（アップロード済みURL含む）。 -->
 <!-- 1.4.1: ポイントの追加・更新で自動保存するようにした。従来は一覧に
      反映されるだけで「保存する」を押すまでサーバーへ送られず、入力済み
      でも車掌モード表示に反映されなかった（2026-12-24 ユーザー報告）。
@@ -299,7 +306,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
 
 <div class="card">
   <h2>5. 会社別設定（再生順・扉開案内パーツ・スポット放送）</h2>
-  <div class="mut">会社ごとに、再生順・扉開扉方向案内の音声パーツ・スポット放送の内容を設定します。ここで変えた内容は「4. ポイント一覧」の「保存する」でポイントと一緒に保存されます（保存するまで反映されません）。再生順の既定は JR西日本式（言語ごとに 本編→乗換→扉開案内→初期設定啓発 を日本語・英語・中国語・韓国語の順、その後に追加スポット放送）です。</div>
+  <div class="mut">会社ごとに、再生順・扉開扉方向案内の音声パーツ・スポット放送の内容を設定します。ここで変えた内容は、この欄の末尾の「会社別設定を保存する」（または「4. ポイント一覧」の「保存する」）でポイントと一緒に保存されます。スポットフォームが未入力でも、扉パーツや再生順だけ保存できます。未保存の下書きはリロードしても復元されます。再生順の既定は JR西日本式（言語ごとに 本編→乗換→扉開案内→初期設定啓発 を日本語・英語・中国語・韓国語の順、その後に追加スポット放送）です。</div>
   <div class="row">
     <div><label>会社</label><select id="cfgCompany" style="width:100%"><option value="">（会社を選んでください）</option></select></div>
     <div class="mut" id="cfgMsg" style="flex:2 1 260px"></div>
@@ -429,6 +436,10 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div style="flex:0 0 auto"><button id="btnCfgSpotAdd" type="button">この内容でスポットを追加（新規）</button> <button class="sub" id="btnCfgSpotClear" type="button">入力をクリア（新規）</button></div>
     <div class="mut" id="cfgSpotMsg"></div>
   </div>
+  <div class="row" style="margin-top:12px">
+    <div style="flex:0 0 auto"><button id="btnCfgSave" type="button">会社別設定を保存する</button></div>
+    <div class="mut" id="cfgSaveMsg">扉パーツ・再生順だけでも保存できます。スポットフォームが未入力なら無視します。</div>
+  </div>
 </div>
 </main>
 <div id="gate" hidden>このページは運営アカウント専用です。</div>
@@ -465,6 +476,10 @@ let formLangText = { en: "", zh: "", ko: "" };
 let formTransferText = { en: "", zh: "", ko: "" };
 let cfgDoorText = { left: { en: "", zh: "", ko: "" }, right: { en: "", zh: "", ko: "" } };
 let cfgSpotText = { en: "", zh: "", ko: "" };
+let cfgBaseUpdated = ""; // 読み込んだ navi-points.json の updated（下書き判定用 1.4.2）
+let cfgCurrentCompany = "";
+let cfgSpotDrafts = {}; // 会社ごとの未保存スポットフォーム（1.4.2）
+const CFG_DRAFT_KEY = "navi_conductor_cfg_draft_v1";
 const ORDER_TOKENS = LANGS.flatMap(([lang, , name]) => [
   [lang, name], ["transfer:" + lang, "乗換" + name],
   ["door:" + lang, "扉開案内" + name], ["spot:" + lang, "初期設定啓発" + name],
@@ -1128,27 +1143,32 @@ $("btnAdd").onclick = async () => {
 };
 
 /* ---------- 読み込み・保存 ---------- */
-async function loadPoints() {
+async function loadPoints(restoreDraft = true) {
   const r = await fetch(WORKER_URL + "/navi-points.json", { cache: "no-store" });
   if (!r.ok) throw new Error("HTTP " + r.status);
   const d = await r.json();
   points = Array.isArray(d.points) ? d.points : [];
   condConfig = (d.condConfig && typeof d.condConfig === "object" && d.condConfig.companies)
     ? d.condConfig : { companies: {} };
+  const draft = restoreDraft ? readCfgDraft(d.updated) : null;
+  if (draft && draft.useConfig && draft.condConfig) condConfig = draft.condConfig;
   clearForm();
   renderCfg();
+  if (draft) applyCfgDraft(draft);
   renderList();
   return d;
 }
 $("btnLoad").onclick = async () => {
   keySave($("key").value);
+  clearCfgDraft(); clearCfgSpotForm(); // 明示的な読み直しは未保存の下書きを破棄する（1.4.2）
   try {
-    const d = await loadPoints();
+    const d = await loadPoints(false);
     $("connMsg").innerHTML = `<span class="ok">読み込みOK</span> ${points.length}件` + (d.updated ? `（最終更新 ${esc(d.updated)}）` : "");
   } catch (e) { $("connMsg").innerHTML = `<span class="ngt">読み込み失敗: ${esc(e.message)}</span>`; }
 };
 $("btnReload").onclick = () => $("btnLoad").click();
 async function savePoints(auto) {
+  saveCfgDraft(); // 失敗・リロードでも未保存入力を失わない（1.4.2）
   keySave($("key").value);
   if (!$("key").value) { $("saveMsg").innerHTML = `<span class="ngt">合言葉を入れてください</span>`; return false; }
   $("btnSave").disabled = true;
@@ -1182,13 +1202,20 @@ async function savePoints(auto) {
     const warn = d && Array.isArray(d.warnings) && d.warnings.length
       ? `<br><span class="ngt">注意: ${esc(d.warnings.map(fmtDetail).join("／"))}</span>` : "";
     $("saveMsg").innerHTML = `<span class="ok">保存しました（${points.length}件＋会社別設定${d && d.unchanged ? "・変更なし" : ""}）</span>${warn}`;
+    // 保存後の updated を取り直して下書き判定の基準にする（1.4.2）
+    try {
+      const r2 = await fetch(WORKER_URL + "/navi-points.json", { cache: "no-store" });
+      if (r2.ok) { const d2 = await r2.json(); if (d2.updated) cfgBaseUpdated = d2.updated; }
+    } catch (e) {}
+    // 入力途中のスポットフォームが残る時だけ下書きを残す（1.4.2）
+    if (cfgSpotPartialReason()) saveCfgDraft(); else clearCfgDraft();
     return true;
   } catch (e) {
     $("saveMsg").innerHTML = `<span class="ngt">保存失敗: ${esc(e.message)}</span>`;
     return false;
   } finally { $("btnSave").disabled = false; }
 }
-$("btnSave").onclick = () => savePoints(false);
+$("btnSave").onclick = () => saveAllWithCfg();
 
 /* ---------- 会社・路線・駅・種別・行先のプルダウン（マスタ 1.3.0） ----------
    会社・路線は manifest + route マスタ、手前駅・次駅は station マスタ、
@@ -1349,6 +1376,186 @@ function companySpots(company) {
   const c = condConfig.companies && condConfig.companies[company];
   return c && Array.isArray(c.spots) ? c.spots : [];
 }
+/* ---------- 会社別設定の下書き・保存（1.4.2） ----------
+   扉パーツ・再生順だけを設定して保存できるようにする。新規スポット
+   フォームが未入力なら無視し、入力途中（名前だけ／内容だけ）なら
+   会社別設定は保存しつつフォームを残して警告する。名前と内容が
+   揃っていれば保存時にスポットへ取り込む。未保存の下書きは
+   localStorage に残し、リロード後に復元する（アップロード済みURL含む）。 */
+function cfgSpotFormState() {
+  return {
+    editingId: cfgSpotEditingId,
+    name: $("cfgSpotName").value,
+    tab: $("cfgSpotTab").value,
+    jaText: $("cfgSpotJaText").value,
+    audioUrl: { ...cfgSpotAudioUrl },
+    text: { ...cfgSpotText },
+  };
+}
+function cfgSpotHasContent(state) {
+  const st = state || cfgSpotFormState();
+  const hasFile = LANGS.some(([, cap]) => {
+    const f = $("cfgSpot" + cap + "File").files;
+    return f && f[0];
+  });
+  return !!(st.jaText.trim() || Object.values(st.audioUrl || {}).some(Boolean) || hasFile);
+}
+function cfgSpotPartialReason(state) {
+  const st = state || cfgSpotFormState();
+  const hasName = !!st.name.trim();
+  const hasContent = cfgSpotHasContent(st);
+  if (!hasName && !hasContent && !st.editingId) return ""; // 未入力＝無視してよい
+  if (hasName && hasContent) return ""; // 揃っている＝取り込める
+  return hasName
+    ? "スポット名だけ入っていて日本語の文も音声も無いため、そのスポットは保存に含めていません"
+    : "スポット名が空のため、そのスポットは保存に含めていません";
+}
+function stashCfgSpotForm() {
+  if (cfgCurrentCompany) cfgSpotDrafts[cfgCurrentCompany] = cfgSpotFormState();
+}
+function saveCfgDraft() {
+  try {
+    if (cfgCurrentCompany) syncCfgDoor();
+    stashCfgSpotForm();
+    localStorage.setItem(CFG_DRAFT_KEY, JSON.stringify({
+      baseUpdated: cfgBaseUpdated,
+      company: cfgCurrentCompany,
+      condConfig,
+      spotForms: cfgSpotDrafts,
+      savedAt: Date.now(),
+    }));
+  } catch (e) {}
+}
+function clearCfgDraft() {
+  try { localStorage.removeItem(CFG_DRAFT_KEY); } catch (e) {}
+  cfgSpotDrafts = {};
+}
+function readCfgDraft(serverUpdated) {
+  cfgBaseUpdated = serverUpdated || "";
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(CFG_DRAFT_KEY) || "null"); } catch (e) {}
+  if (!d || typeof d !== "object") return null;
+  // サーバー側が進んでいたら condConfig は上書きせず、入力途中の
+  // スポットフォームだけ復元する
+  d.useConfig = !(d.baseUpdated && serverUpdated && d.baseUpdated !== serverUpdated);
+  return d;
+}
+function applyCfgSpotForm(st) {
+  if (!st) return;
+  cfgSpotEditingId = st.editingId || null;
+  $("cfgSpotName").value = st.name || "";
+  $("cfgSpotTab").value = st.tab === "conn" ? "conn" : "arrdep";
+  for (const [lang, cap] of LANGS) {
+    $("cfgSpot" + cap + "File").value = "";
+    setCfgSpotAudio(lang, st.audioUrl && st.audioUrl[lang] || "");
+    if (lang === "ja") $("cfgSpotJaText").value = st.jaText || "";
+    else cfgSpotText[lang] = st.text && st.text[lang] || "";
+  }
+  updateCfgSpotModeUI();
+  renderCfgSpots();
+}
+function applyCfgDraft(draft) {
+  cfgSpotDrafts = (draft.spotForms && typeof draft.spotForms === "object") ? draft.spotForms : {};
+  const company = draft.company || "";
+  if (company && [...$("cfgCompany").options].some(o => o.value === company)) {
+    $("cfgCompany").value = company;
+    cfgCurrentCompany = company;
+    renderCfgOrder();
+    renderCfgDoor();
+    renderCfgSpots();
+    if (cfgSpotDrafts[company]) applyCfgSpotForm(cfgSpotDrafts[company]);
+    $("cfgMsg").textContent = `${company} の未保存の下書きを復元しました（保存するまで反映されません）`;
+    const m = $("cfgSaveMsg");
+    if (m) m.textContent = "未保存の下書きを復元しました。「会社別設定を保存する」で保存できます。";
+  }
+}
+async function uploadPendingCfgDoorFiles() {
+  for (const side of ["left", "right"]) {
+    const Side = side === "left" ? "Left" : "Right";
+    for (const [lang, cap, name] of LANGS) {
+      const input = $("cfgDoor" + Side + cap + "File");
+      const f = input.files && input.files[0];
+      if (!f) continue;
+      $("cfgDoor" + Side + cap + "Msg").textContent = "アップロード中…";
+      const d = await uploadFileToWorker(f);
+      setCfgDoorAudio(side, lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
+      input.value = "";
+    }
+  }
+}
+async function uploadPendingCfgSpotFiles() {
+  for (const [lang, cap, name] of LANGS) {
+    const input = $("cfgSpot" + cap + "File");
+    const f = input.files && input.files[0];
+    if (!f) continue;
+    $("cfgSpotMsg").textContent = `${name}音声をアップロード中…`;
+    const d = await uploadFileToWorker(f);
+    setCfgSpotAudio(lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
+    input.value = "";
+  }
+}
+function addCfgSpotFromForm(company) {
+  const name = $("cfgSpotName").value.trim();
+  const audio = {}, text = {};
+  for (const [lang] of LANGS) {
+    if (cfgSpotAudioUrl[lang]) audio[lang] = cfgSpotAudioUrl[lang];
+    const t = lang === "ja" ? $("cfgSpotJaText").value.trim() : cfgSpotText[lang];
+    if (t) text[lang] = t;
+  }
+  const cfg = cfgOf(company);
+  if (!Array.isArray(cfg.spots)) cfg.spots = [];
+  const builtin = BUILTIN_SPOTS.find(([, , n]) => n === name);
+  const id = cfgSpotEditingId || (builtin ? builtin[0]
+    : "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  const sp = { id, tab: $("cfgSpotTab").value, name, audio, text };
+  const i = cfg.spots.findIndex(x => x.id === id);
+  if (i >= 0) cfg.spots[i] = sp; else cfg.spots.push(sp);
+  return i;
+}
+async function prepareCfgForSave() {
+  const company = cfgCompanyName();
+  if (!company) {
+    const st = cfgSpotFormState();
+    const doorTouched = Object.values(cfgDoorAudioUrl).some(m => Object.values(m).some(Boolean))
+      || $("cfgDoorLeftJaText").value.trim() || $("cfgDoorRightJaText").value.trim();
+    saveCfgDraft();
+    return { partial: (st.name.trim() || cfgSpotHasContent(st) || doorTouched)
+      ? "会社が選ばれていないため、会社別設定の入力は保存に含めていません" : "" };
+  }
+  await uploadPendingCfgDoorFiles();
+  syncCfgDoor();
+  await uploadPendingCfgSpotFiles();
+  const partial = cfgSpotPartialReason();
+  const st = cfgSpotFormState();
+  if (!partial && (st.name.trim() || cfgSpotHasContent(st))) {
+    const i = addCfgSpotFromForm(company);
+    clearCfgSpotForm();
+    renderCfgSpots();
+    renderSpotIdChoices();
+    $("cfgSpotMsg").innerHTML = `<span class="ok">スポットを${i >= 0 ? "更新" : "追加"}して保存します</span>`;
+  }
+  saveCfgDraft();
+  return { partial };
+}
+async function saveAllWithCfg() {
+  const btns = [$("btnSave"), $("btnCfgSave")].filter(Boolean);
+  btns.forEach(b => b.disabled = true);
+  try {
+    const { partial } = await prepareCfgForSave();
+    const ok = await savePoints(false);
+    const m = $("cfgSaveMsg");
+    if (m) m.innerHTML = ok
+      ? `<span class="ok">会社別設定を保存しました。</span>${partial ? ` <span class="ngt">${esc(partial)}。入力はフォームに残してあります。</span>` : ""}`
+      : `<span class="ngt">保存に失敗しました。入力は残してあるので、合言葉を確認して再試行してください。</span>`;
+    if (partial) $("cfgSpotMsg").innerHTML = `<span class="ngt">${esc(partial)}。入力は残してあります。</span>`;
+    return ok;
+  } catch (e) {
+    saveCfgDraft();
+    const m = $("cfgSaveMsg");
+    if (m) m.innerHTML = `<span class="ngt">保存に失敗しました: ${esc(e.message)}。入力は残してあります。</span>`;
+    return false;
+  } finally { btns.forEach(b => b.disabled = false); }
+}
 /* 区間フォームの初期設定啓発の選択肢（会社別スポット＋内蔵） */
 function renderSpotIdChoices() {
   const box = $("fSpotIds");
@@ -1383,19 +1590,19 @@ function renderCfgOrder() {
   box.querySelectorAll("[data-order-up]").forEach(b => b.onclick = () => {
     const i = Number(b.dataset.orderUp);
     [order[i - 1], order[i]] = [order[i], order[i - 1]];
-    renderCfgOrder();
+    renderCfgOrder(); saveCfgDraft();
   });
   box.querySelectorAll("[data-order-down]").forEach(b => b.onclick = () => {
     const i = Number(b.dataset.orderDown);
     [order[i + 1], order[i]] = [order[i], order[i + 1]];
-    renderCfgOrder();
+    renderCfgOrder(); saveCfgDraft();
   });
 }
 $("btnCfgOrderReset").onclick = () => {
   const company = cfgCompanyName();
   if (!company) return;
   cfgOf(company).order = [...ORDER_DEFAULT];
-  renderCfgOrder();
+  renderCfgOrder(); saveCfgDraft();
   $("cfgMsg").textContent = "既定順に戻しました（保存するまで反映されません）";
 };
 /* 扉パーツのフォーム <-> condConfig */
@@ -1407,7 +1614,7 @@ function setCfgDoorAudio(side, lang, url, label) {
     ? `<span class="ok">設定中:</span> ${esc(label || url)}${dlBtnHtml(url, `${cfgCompanyName() || "会社"}_扉${side === "left" ? "左" : "右"}_${name}`)} <button class="sm sub" id="btnCfgDoor${Side}${cap}Clear" type="button">外す</button>`
     : "未設定です";
   const b = $("btnCfgDoor" + Side + cap + "Clear");
-  if (b) b.onclick = () => { $("cfgDoor" + Side + cap + "File").value = ""; setCfgDoorAudio(side, lang, ""); syncCfgDoor(); };
+  if (b) b.onclick = () => { $("cfgDoor" + Side + cap + "File").value = ""; setCfgDoorAudio(side, lang, ""); syncCfgDoor(); saveCfgDraft(); };
 }
 function syncCfgDoor() {
   const company = cfgCompanyName();
@@ -1450,11 +1657,12 @@ for (const side of ["left", "right"]) {
       try {
         const d = await uploadFileToWorker(f);
         setCfgDoorAudio(side, lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
-        syncCfgDoor();
+        $("cfgDoor" + Side + cap + "File").value = "";
+        syncCfgDoor(); saveCfgDraft();
       } catch (e) { $("cfgDoor" + Side + cap + "Msg").innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`; }
       finally { $("btnCfgDoor" + Side + cap).disabled = false; }
     };
-    if (lang === "ja") $("cfgDoor" + Side + "JaText").addEventListener("change", syncCfgDoor);
+    if (lang === "ja") $("cfgDoor" + Side + "JaText").addEventListener("input", () => { syncCfgDoor(); saveCfgDraft(); });
   }
 }
 /* 会社別スポット */
@@ -1465,7 +1673,7 @@ function setCfgSpotAudio(lang, url, label) {
     ? `<span class="ok">設定中:</span> ${esc(label || url)}${dlBtnHtml(url, `${cfgCompanyName() || "会社"}_${($("cfgSpotName") && $("cfgSpotName").value.trim()) || "スポット"}_${name}`)} <button class="sm sub" id="btnCfgSpot${cap}Clear" type="button">外す</button>`
     : `${name}音声は未設定です`;
   const b = $("btnCfgSpot" + cap + "Clear");
-  if (b) b.onclick = () => { $("cfgSpot" + cap + "File").value = ""; setCfgSpotAudio(lang, ""); };
+  if (b) b.onclick = () => { $("cfgSpot" + cap + "File").value = ""; setCfgSpotAudio(lang, ""); saveCfgDraft(); };
 }
 for (const [lang, cap, name] of LANGS) {
   $("btnCfgSpot" + cap).onclick = async () => {
@@ -1475,6 +1683,8 @@ for (const [lang, cap, name] of LANGS) {
     try {
       const d = await uploadFileToWorker(f);
       setCfgSpotAudio(lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
+      $("cfgSpot" + cap + "File").value = "";
+      saveCfgDraft();
     } catch (e) { $("cfgSpot" + cap + "Msg").innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`; }
     finally { $("btnCfgSpot" + cap).disabled = false; }
   };
@@ -1498,7 +1708,7 @@ function renderCfgSpots() {
     const cfg = cfgOf(company);
     cfg.spots = companySpots(company).filter(sp => sp.id !== b.dataset.cfgspotDel);
     if (cfgSpotEditingId === b.dataset.cfgspotDel) clearCfgSpotForm();
-    renderCfgSpots(); renderSpotIdChoices();
+    renderCfgSpots(); renderSpotIdChoices(); saveCfgDraft();
     $("cfgSpotMsg").textContent = "一覧から消しました（保存するまで反映されません）";
   });
 }
@@ -1530,6 +1740,7 @@ function editCfgSpot(id) {
   }
   updateCfgSpotModeUI();
   renderCfgSpots();
+  saveCfgDraft();
 }
 function clearCfgSpotForm() {
   cfgSpotEditingId = null;
@@ -1542,47 +1753,27 @@ function clearCfgSpotForm() {
   }
   updateCfgSpotModeUI();
 }
-$("btnCfgSpotClear").onclick = () => clearCfgSpotForm();
+$("btnCfgSpotClear").onclick = () => { clearCfgSpotForm(); saveCfgDraft(); };
 $("btnCfgSpotAdd").onclick = async () => {
   const company = cfgCompanyName();
   const msg = t => { $("cfgSpotMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
   if (!company) return msg("先に会社を選んでください");
-  const name = $("cfgSpotName").value.trim();
-  if (!name) return msg("スポット名を入れてください");
+  if (!$("cfgSpotName").value.trim()) return msg("スポット名を入れてください（扉パーツや再生順だけ保存する時は、下の「会社別設定を保存する」を押してください）");
   $("btnCfgSpotAdd").disabled = true;
-  for (const [lang, cap, langName] of LANGS) {
-    const f = $("cfgSpot" + cap + "File").files && $("cfgSpot" + cap + "File").files[0];
-    if (f) {
-      $("cfgSpotMsg").textContent = `${langName}音声をアップロード中…`;
-      try {
-        const d = await uploadFileToWorker(f);
-        setCfgSpotAudio(lang, d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB）`);
-      } catch (e) { $("btnCfgSpotAdd").disabled = false; return msg(`${langName}音声のアップロード失敗: ` + e.message); }
-    }
-  }
-  const audio = {}, text = {};
-  for (const [lang, cap] of LANGS) {
-    if (cfgSpotAudioUrl[lang]) audio[lang] = cfgSpotAudioUrl[lang];
-    const t = lang === "ja" ? $("cfgSpotJaText").value.trim() : cfgSpotText[lang];
-    if (t) text[lang] = t;
-  }
-  if (!Object.keys(audio).length && !Object.keys(text).length) {
+  try {
+    await uploadPendingCfgSpotFiles();
+  } catch (e) { $("btnCfgSpotAdd").disabled = false; saveCfgDraft(); return msg("音声のアップロード失敗: " + e.message); }
+  if (!cfgSpotHasContent()) {
     $("btnCfgSpotAdd").disabled = false;
+    saveCfgDraft();
     return msg("日本語の文か音声のどれかを入れてください");
   }
-  const cfg = cfgOf(company);
-  if (!Array.isArray(cfg.spots)) cfg.spots = [];
-  // 内蔵スポットと同じ名前なら内蔵IDで登録して差し替えにする
-  const builtin = BUILTIN_SPOTS.find(([, , n]) => n === name);
-  const id = cfgSpotEditingId || (builtin ? builtin[0]
-    : "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
-  const sp = { id, tab: $("cfgSpotTab").value, name, audio, text };
-  const i = cfg.spots.findIndex(x => x.id === id);
-  if (i >= 0) cfg.spots[i] = sp; else cfg.spots.push(sp);
+  const i = addCfgSpotFromForm(company);
   clearCfgSpotForm();
   renderCfgSpots();
   renderSpotIdChoices();
-  $("cfgSpotMsg").innerHTML = `<span class="ok">スポットを${i >= 0 ? "更新" : "追加"}しました（保存するまで反映されません）</span>`;
+  saveCfgDraft();
+  $("cfgSpotMsg").innerHTML = `<span class="ok">スポットを${i >= 0 ? "更新" : "追加"}しました（下の「会社別設定を保存する」で保存してください）</span>`;
   $("btnCfgSpotAdd").disabled = false;
 };
 function renderCfg() {
@@ -1592,6 +1783,7 @@ function renderCfg() {
     ...Object.keys(condConfig.companies || {}),
     ...points.map(p => p.company).filter(Boolean)])].sort();
   fillSelect(sel, companies, "（会社を選んでください）", keep);
+  cfgCurrentCompany = sel.value;
   renderCfgOrder();
   renderCfgDoor();
   renderCfgSpots();
@@ -1599,13 +1791,22 @@ function renderCfg() {
   renderSpotIdChoices();
 }
 $("cfgCompany").addEventListener("change", () => {
+  stashCfgSpotForm(); // 切替前の会社の入力途中を残す（1.4.2）
+  cfgCurrentCompany = cfgCompanyName();
   clearCfgSpotForm();
+  if (cfgCurrentCompany && cfgSpotDrafts[cfgCurrentCompany]) applyCfgSpotForm(cfgSpotDrafts[cfgCurrentCompany]);
   renderCfgOrder();
   renderCfgDoor();
   renderCfgSpots();
+  saveCfgDraft();
   $("cfgMsg").textContent = cfgCompanyName()
     ? `${cfgCompanyName()} の設定を表示中（保存するまで反映されません）` : "";
 });
+$("btnCfgSave").onclick = () => saveAllWithCfg();
+for (const id of ["cfgSpotName", "cfgSpotJaText", "cfgSpotTab"]) {
+  $(id).addEventListener("input", saveCfgDraft);
+  $(id).addEventListener("change", saveCfgDraft);
+}
 
 $("key").value = keyLoad();
 initMap();
