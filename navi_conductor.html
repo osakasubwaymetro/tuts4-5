@@ -4,7 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.3 -->
+<!-- version: 1.4.4 -->
+<!-- 1.4.4: スポット放送カテゴリに「列車案内」「啓発案内等」を追加し4つに
+     した（ユーザー指示、trainnavi.js 1.16.17）。並びは 到着・発車→
+     列車案内→接続案内等→啓発案内等。内蔵スポットは遅延案内を列車案内
+     へ、混雑案内を啓発案内等へ移した。既存の会社別スポットのカテゴリ値
+     はそのまま読める。保存側 Worker 1.8.6 も同じ4カテゴリを受け付ける。 -->
 <!-- 1.4.3: 初期設定啓発の選択肢表示を登録状態に合わせた（ユーザー報告）。
      会社別設定の扉パーツに音声を登録済みでも「左扉開案内（内蔵）」と
      出ていたため、登録言語つきで「（音声登録済み：日本語・英語）」と
@@ -393,13 +398,15 @@ tr.editing td{background:rgba(230,126,34,.14)}
         <div class="mut" id="cfgDoorRightKoMsg">未設定です</div>
       </div>
   <h2 style="margin-top:14px">スポット放送（会社ごと）</h2>
-  <div class="mut">この会社で使うスポット放送の内容です。カテゴリは「到着・発車」（扉開案内・ドアの手動扱い・半自動ドア発車・段差注意喚起・半自動扉開案内など）と「接続案内等」です。内蔵スポットと同じ名前で登録すると、内蔵の代わりにこちらが鳴ります。区間の初期設定啓発もここから選びます。</div>
+  <div class="mut">この会社で使うスポット放送の内容です。カテゴリは「到着・発車」（扉開案内・ドアの手動扱い・半自動ドア発車・段差注意喚起・半自動扉開案内など）・「列車案内」・「接続案内等」・「啓発案内等」の4つです。内蔵スポットと同じ名前で登録すると、内蔵の代わりにこちらが鳴ります。区間の初期設定啓発もここから選びます。</div>
   <div class="scroll"><table id="cfgSpotTbl"></table></div>
   <div class="row">
     <div><label>スポット名</label><input id="cfgSpotName" autocomplete="off" placeholder="例: 初期設定啓発" style="width:100%"></div>
     <div><label>カテゴリ</label><select id="cfgSpotTab" style="width:100%">
       <option value="arrdep">到着・発車</option>
+      <option value="train">列車案内</option>
       <option value="conn">接続案内等</option>
+      <option value="aware">啓発案内等</option>
     </select></div>
   </div>
   
@@ -495,7 +502,7 @@ const BUILTIN_SPOTS = [
   ["left", "arrdep", "左扉開案内"], ["right", "arrdep", "右扉開案内"],
   ["manual", "arrdep", "ドアの手動扱い"], ["semiDep", "arrdep", "半自動ドア発車"],
   ["step", "arrdep", "段差注意喚起"], ["semiOpen", "arrdep", "半自動扉開案内"],
-  ["transfer", "conn", "乗り換え案内"], ["delay", "conn", "遅延案内"], ["crowd", "conn", "混雑案内"],
+  ["transfer", "conn", "乗り換え案内"], ["delay", "train", "遅延案内"], ["crowd", "aware", "混雑案内"],
 ];
 let companyRoutes = new Map(); // 会社 -> 路線一覧（manifest + routeマスタ）
 let routeCompanies = new Map(); // 路線 -> 会社一覧（manifest + routeマスタ）
@@ -1450,7 +1457,7 @@ function applyCfgSpotForm(st) {
   if (!st) return;
   cfgSpotEditingId = st.editingId || null;
   $("cfgSpotName").value = st.name || "";
-  $("cfgSpotTab").value = st.tab === "conn" ? "conn" : "arrdep";
+  $("cfgSpotTab").value = ["arrdep", "train", "conn", "aware"].includes(st.tab) ? st.tab : "arrdep";
   for (const [lang, cap] of LANGS) {
     $("cfgSpot" + cap + "File").value = "";
     setCfgSpotAudio(lang, st.audioUrl && st.audioUrl[lang] || "");
@@ -1727,7 +1734,7 @@ function renderCfgSpots() {
   tbl.innerHTML = "<tr><th>スポット名</th><th>カテゴリ</th><th>音声 / テキスト</th><th></th></tr>" +
     (spots.length ? spots.map(sp => `<tr${sp.id === cfgSpotEditingId ? ' class="editing"' : ""}>
       <td>${esc(sp.name || sp.id)}</td>
-      <td>${sp.tab === "conn" ? "接続案内等" : "到着・発車"}</td>
+      <td>${({ arrdep: "到着・発車", train: "列車案内", conn: "接続案内等", aware: "啓発案内等" })[sp.tab] || "到着・発車"}</td>
       <td>${sp.text && sp.text.ja ? esc(sp.text.ja) + "<br>" : ""}${LANGS.filter(([k]) => sp.audio && sp.audio[k])
         .map(([k, , label]) => `${label}音声: ${esc(sp.audio[k])}${dlBtnHtml(sp.audio[k], `${company}_${sp.name || sp.id}_${label}`)}`).join("<br>") || (sp.text && sp.text.ja ? "" : "—")}</td>
       <td style="white-space:nowrap"><button class="sm sub" data-cfgspot-edit="${esc(sp.id)}" type="button">編集</button>
@@ -1761,7 +1768,7 @@ function editCfgSpot(id) {
   if (!sp) return;
   cfgSpotEditingId = id;
   $("cfgSpotName").value = sp.name || "";
-  $("cfgSpotTab").value = sp.tab === "conn" ? "conn" : "arrdep";
+  $("cfgSpotTab").value = ["arrdep", "train", "conn", "aware"].includes(sp.tab) ? sp.tab : "arrdep";
   for (const [lang, cap] of LANGS) {
     $("cfgSpot" + cap + "File").value = "";
     setCfgSpotAudio(lang, sp.audio && sp.audio[lang] || "");

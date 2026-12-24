@@ -1,4 +1,10 @@
-// trainnavi.js v1.16.16
+// trainnavi.js v1.16.17
+// 1.16.17: スポット放送カテゴリに「列車案内」「啓発案内等」を追加し4つに
+//        した（ユーザー指示）。並びは 到着・発車→列車案内→接続案内等→
+//        啓発案内等。内蔵スポットは遅延案内を列車案内へ、混雑案内を
+//        啓発案内等へ移した。会社別スポットの既存カテゴリ値（arrdep/conn）
+//        はそのまま読める。保存側 Worker 1.8.6、登録ページ
+//        navi_conductor.html 1.4.4 も同じ4カテゴリ。
 // 1.16.16: 内蔵音声（合成文読み上げ）しかない場面は一覧に出さない
 //        （ユーザー指示。JR難波発車前など始発駅の発車前場面や、地点放送の
 //        ない区間の発車後・到着前も非表示）。登録音声（地点放送）が
@@ -601,7 +607,10 @@
   // JR西日本タブレット放送 TrainAnnounce 再現動画の画面。
   // 一覧（黒地）→ 放送場面タップ → 再生画面（薄青地）。スポット放送は
   // マゼンタの一覧から選び、基本放送へ最大2つ追加するか、そのまま再生する。
-  // スポット放送。tab: "arrdep"＝到着・発車、"conn"＝接続案内等。
+  // スポット放送。tab は下の4カテゴリ（1.16.17）。
+  const COND_SPOT_TABS = [["arrdep", "到着・発車"], ["train", "列車案内"],
+    ["conn", "接続案内等"], ["aware", "啓発案内等"]];
+  const condSpotTab = t => COND_SPOT_TABS.some(([k]) => k === t) ? t : "arrdep";
   // 会社別スポット（condConfig、navi_conductor.html で会社ごとに追加）が
   // 同じ id であればそちらが優先される。
   const COND_SPOTS = [
@@ -612,8 +621,8 @@
     { id: "step",    tab: "arrdep", name: "段差注意喚起",   text: "足元にご注意ください。", textEn: "Please watch your step." },
     { id: "semiOpen",tab: "arrdep", name: "半自動扉開案内", text: "ドアが自動で開く場合があります。ドア付近にお立ちのお客様は、ご注意ください。", textEn: "The doors may open automatically. Please be careful if you are standing near the doors." },
     { id: "transfer",tab: "conn",  name: "乗り換え案内",   text: "お乗り換えのお客様は、ご注意ください。", textEn: "Please be careful when transferring." },
-    { id: "delay",   tab: "conn",  name: "遅延案内",       text: "この電車は遅れて運転しております。ご迷惑をおかけいたします。", textEn: "This train is delayed. We apologize for the inconvenience." },
-    { id: "crowd",   tab: "conn",  name: "混雑案内",       text: "車内が混み合っております。奥の方へお進みください。", textEn: "The train is crowded. Please move toward the center of the car." },
+    { id: "delay",   tab: "train",  name: "遅延案内",       text: "この電車は遅れて運転しております。ご迷惑をおかけいたします。", textEn: "This train is delayed. We apologize for the inconvenience." },
+    { id: "crowd",   tab: "aware",  name: "混雑案内",       text: "車内が混み合っております。奥の方へお進みください。", textEn: "The train is crowded. Please move toward the center of the car." },
   ];
   const COND_LANGS = [["ja", "日本語"], ["en", "英語"], ["zh", "中国語"], ["ko", "韓国語"]];
   function condInit() {
@@ -787,7 +796,7 @@
       const base = COND_SPOTS.find(x => x.id === sp.id);
       const withDoor = base && (sp.id === "left" || sp.id === "right") ? doorSpot(base) : null;
       return {
-        id: sp.id, tab: sp.tab === "conn" ? "conn" : "arrdep",
+        id: sp.id, tab: condSpotTab(sp.tab),
         name: sp.name || sp.id, company: true,
         // 会社別スポットで未登録の言語は扉パーツ／内蔵文で補う
         audio: { ...(withDoor ? withDoor.audio : {}), ...(sp.audio || {}) },
@@ -987,8 +996,8 @@
     return `<div class="ta-overlay" data-act="spotclose"><div class="ta-panel">
       <h3>スポット放送選択</h3>
       <div class="ta-tabs">
-        <button type="button" class="${nv.cond.spotTab === "arrdep" ? "on" : ""}" data-act="spottab" data-v="arrdep">到着・発車</button>
-        <button type="button" class="${nv.cond.spotTab === "conn" ? "on" : ""}" data-act="spottab" data-v="conn">接続案内等</button>
+        ${COND_SPOT_TABS.map(([k, label]) =>
+          `<button type="button" class="${nv.cond.spotTab === k ? "on" : ""}" data-act="spottab" data-v="${k}">${label}</button>`).join("")}
       </div>
       <div class="ta-spotlist">${items}</div></div></div>`;
   }
