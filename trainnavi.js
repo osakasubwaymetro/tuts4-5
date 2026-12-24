@@ -1,4 +1,8 @@
-// trainnavi.js v1.16.10
+// trainnavi.js v1.16.11
+// 1.16.11: 日本語文未登録の車内放送でプレースホルダ文「地点放送の音声を
+//        再生します。」を表示していたのをやめ、路線・区間・種別／行先条件
+//        （例：JR大和路線 JR難波→今宮（普通・王寺行き））を表示する。
+//        日本語文が登録されていれば従来どおり「日：日本語文」。
 // 1.16.10: 再生表示を日本語文中心にシンプル化（ユーザー要望、
 //        navi_conductor.html 1.4.0）。登録は「日本語で文を1つ＋各言語音声」
 //        の形になり、再生画面は「日：日本語文」「英：日本語文」のように
@@ -771,11 +775,17 @@
       return sum + Math.max(2, len * 0.26 + (it.tts || []).length * PART_GAP);
     }, 0);
   }
+  // 日本語文が無い時の表示ラベル（路線・区間・種別／行先条件）。1.16.11
+  function condPointLabel(point) {
+    const seg = point.fromStation && point.toStation ? `${point.fromStation}→${point.toStation}` : "";
+    const cond = [...(point.types || []), ...(point.bounds || []).map(b => b + "行き")].join("・");
+    return [point.route, seg].filter(Boolean).join(" ") + (cond ? `（${cond}）` : "");
+  }
   function condScript(scene, ignorePoint) {
     const point = ignorePoint ? null : condPointForScene(scene);
     if (point) { // 地点放送の音源を使う場面（1.16.3）。扉開・乗り換え・言語選択は基本放送に適用しない
       const jaText = point.textJa || point.text || "";
-      const ja = [jaText || "地点放送の音声を再生します。"];
+      const ja = jaText ? [jaText] : [];
       const addedJa = condAddedItems(scene).map(it => it.displayText || it.text).filter(Boolean);
       // 表示は「日：日本語文」「英：日本語文」形式（1.16.10）。行は音声／
       // 区間がある言語だけ出し、文は全言語とも日本語文を使う
@@ -783,7 +793,8 @@
                       en: !!(point.audioEnUrl || point.enStartSec),
                       zh: !!(point.audioZhUrl || point.zhStartSec),
                       ko: !!(point.audioKoUrl || point.koStartSec) };
-      const texts = jaText ? { ja: jaText, en: jaText, zh: jaText, ko: jaText } : null;
+      const disp = jaText || condPointLabel(point);
+      const texts = disp ? { ja: disp, en: disp, zh: disp, ko: disp } : null;
       return { ja, en: [], point, texts, avail, addedJa };
     }
     const type = (nv.meta && nv.meta.type) || "普通";
@@ -1067,7 +1078,7 @@
       if (kind === "main") {
         const split = point["audio" + cap + "Url"];
         const text = point["text" + cap] || (lang === "ja" ? point.text || "" : "");
-        const displayText = point.textJa || point.text || "";
+        const displayText = point.textJa || point.text || condPointLabel(point);
         if (split) items.push({ url: split, from: null, to: null, lang, label: "本編", text, displayText });
         else {
           const seg = segOfLang(lang);
@@ -2532,5 +2543,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel };
 })();

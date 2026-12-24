@@ -4,7 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.0 -->
+<!-- version: 1.4.1 -->
+<!-- 1.4.1: ポイントの追加・更新で自動保存するようにした。従来は一覧に
+     反映されるだけで「保存する」を押すまでサーバーへ送られず、入力済み
+     でも車掌モード表示に反映されなかった（2026-12-24 ユーザー報告）。
+     合言葉が入っていれば追加・更新の直後に保存し、結果をその場に出す。
+     合言葉が無い時は未保存であることを赤字で出す。 -->
 <!-- 1.4.0: 入力UIをシンプル化（ユーザー要望）。まず日本語で文を1つ入れて
      （本編は textJa＝読み上げ文 text と同値、乗換は textTransferJa、
      スポットは text.ja、扉パーツは左右それぞれ ja の text）、各言語音声は
@@ -279,7 +284,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div style="flex:0 0 auto"><button id="btnAdd" type="button">この内容で一覧に追加（新規）</button> <button class="sub" id="btnClearForm" type="button">入力をクリア（新規）</button></div>
     <div class="mut" id="formMsg"></div>
   </div>
-  <div class="mut" style="margin-top:6px">追加・編集・削除は下の一覧に反映されるだけで、まだ保存されません。「保存する」を押すと全ポイントがまとめて保存されます。次駅までの残り距離は、追加時に次駅の座標（HeartRails）から自動で計算します。</div>
+  <div class="mut" style="margin-top:6px">追加・更新すると自動で保存されます（合言葉が入っている時）。削除と会社別設定は「保存する」を押すまで保存されません。次駅までの残り距離は、追加時に次駅の座標（HeartRails）から自動で計算します。</div>
 </div>
 
 <div class="card">
@@ -1107,7 +1112,18 @@ $("btnAdd").onclick = async () => {
      会社・路線は連続登録のため残す。同じポイントを直し直したい時は
      一覧の「編集」を押せばよい */
   clearForm(true);
-  $("formMsg").innerHTML = `<span class="ok">一覧に${i >= 0 ? "更新" : "追加"}しました（${esc(note)}）。入力をクリアしたので次は新規追加です（会社・路線はそのまま）。保存するまで反映されません</span>`;
+  $("formMsg").innerHTML = `<span class="ok">一覧に${i >= 0 ? "更新" : "追加"}しました（${esc(note)}）。入力をクリアしたので次は新規追加です（会社・路線はそのまま）。</span>`;
+  // 追加・更新で自動保存（1.4.1）。入力したのに車掌表示へ反映されない
+  // 事故を防ぐ。合言葉が無ければ未保存を赤字で知らせる
+  if ($("key").value) {
+    $("formMsg").innerHTML += ` <span class="mut">保存中…</span>`;
+    const ok = await savePoints(true);
+    $("formMsg").innerHTML = `<span class="ok">一覧に${i >= 0 ? "更新" : "追加"}しました（${esc(note)}）。</span> ` +
+      (ok ? `<span class="ok">保存済みです。車掌モードへ反映されます。</span>`
+          : `<span class="ngt">保存に失敗しました。下の「保存する」で再試行してください。</span>`);
+  } else {
+    $("formMsg").innerHTML += ` <span class="ngt">まだ保存されていません。合言葉を入れて下の「保存する」を押してください。</span>`;
+  }
   $("btnAdd").disabled = false;
 };
 
@@ -1132,9 +1148,9 @@ $("btnLoad").onclick = async () => {
   } catch (e) { $("connMsg").innerHTML = `<span class="ngt">読み込み失敗: ${esc(e.message)}</span>`; }
 };
 $("btnReload").onclick = () => $("btnLoad").click();
-$("btnSave").onclick = async () => {
+async function savePoints(auto) {
   keySave($("key").value);
-  if (!$("key").value) { $("saveMsg").innerHTML = `<span class="ngt">合言葉を入れてください</span>`; return; }
+  if (!$("key").value) { $("saveMsg").innerHTML = `<span class="ngt">合言葉を入れてください</span>`; return false; }
   $("btnSave").disabled = true;
   try {
     const r = await fetch(WORKER_URL + "/api/navi-points", {
@@ -1166,10 +1182,13 @@ $("btnSave").onclick = async () => {
     const warn = d && Array.isArray(d.warnings) && d.warnings.length
       ? `<br><span class="ngt">注意: ${esc(d.warnings.map(fmtDetail).join("／"))}</span>` : "";
     $("saveMsg").innerHTML = `<span class="ok">保存しました（${points.length}件＋会社別設定${d && d.unchanged ? "・変更なし" : ""}）</span>${warn}`;
+    return true;
   } catch (e) {
     $("saveMsg").innerHTML = `<span class="ngt">保存失敗: ${esc(e.message)}</span>`;
+    return false;
   } finally { $("btnSave").disabled = false; }
-};
+}
+$("btnSave").onclick = () => savePoints(false);
 
 /* ---------- 会社・路線・駅・種別・行先のプルダウン（マスタ 1.3.0） ----------
    会社・路線は manifest + route マスタ、手前駅・次駅は station マスタ、
