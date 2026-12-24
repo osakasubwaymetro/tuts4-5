@@ -1,4 +1,11 @@
-// trainnavi.js v1.16.15
+// trainnavi.js v1.16.16
+// 1.16.16: 内蔵音声（合成文読み上げ）しかない場面は一覧に出さない
+//        （ユーザー指示。JR難波発車前など始発駅の発車前場面や、地点放送の
+//        ない区間の発車後・到着前も非表示）。登録音声（地点放送）が
+//        割り当てられた場面だけを一覧に出す。車掌ボタン自体の表示条件
+//        （自列車で流せる地点放送が1個以上ある時だけ表示）は従来どおり。
+//        現在位置が非表示場面を指す場合は、次の表示場面（無ければ最後の
+//        表示場面）を赤い行にする。
 // 1.16.15: 区間に自列車で流せる地点放送が1個だけの時は、到着前放送だけを
 //        一覧に出し、発車後放送（内蔵合成音声になる場面）は出さない
 //        （ユーザー報告。今宮→新今宮で1か所しかないのに発車後が出ていた）。
@@ -622,25 +629,22 @@
       sig: "", scenesFor: null, scenesPointSig: null, scenes: null, curIdx: -1 };
   }
   nv.cond = condInit();
-  // 放送場面の一覧。駅ごとに 到着前（オレンジ）→ 駅バー（青）→ 発車前（始発のみ・ピンク）
-  // → 発車後（ピンク）。終着は到着前と駅バーだけ。
-  // 区間に自列車で流せる地点放送が1個だけなら、その1個は到着前放送なので
-  // 発車後場面は出さない（1.16.15。内蔵合成音声の発車後を出さない）。
+  // 放送場面の一覧。駅ごとに 到着前（オレンジ）→ 駅バー（青）→ 発車後（ピンク）。
+  // 登録音声（地点放送）が割り当てられた場面だけを出す（1.16.16）。
+  // 内蔵音声（合成文読み上げ）しかない場面（始発駅の発車前、地点放送の
+  // ない区間の発車後・到着前、区間に1個だけの時の発車後など）は出さない。
+  // 駅バーは全駅分を従来どおり出す。
   function condScenes() {
     if (nv.cond.scenesFor === nv.ev && nv.cond.scenesPointSig === nv.pointSig && nv.cond.scenes)
       return nv.cond.scenes;
     const scenes = [], items = [];
     (nv.ev || []).forEach((e, k) => {
       const arr = { id: "arr:" + k, kind: "arr", k, name: e.name, label: e.name + "到着前" };
-      scenes.push(arr); items.push({ scene: arr });
+      if (condPointForScene(arr)) { scenes.push(arr); items.push({ scene: arr }); }
       items.push({ station: e.name });
-      if (k === 0) {
-        const pre = { id: "pre:0", kind: "pre", k, name: e.name, label: e.name + "発車前" };
-        scenes.push(pre); items.push({ scene: pre });
-      }
-      if (k < nv.ev.length - 1 && condSegmentPoints(k).length !== 1) {
+      if (k < nv.ev.length - 1) {
         const post = { id: "post:" + k, kind: "post", k, name: e.name, label: e.name + "発車後" };
-        scenes.push(post); items.push({ scene: post });
+        if (condPointForScene(post)) { scenes.push(post); items.push({ scene: post }); }
       }
     });
     nv.cond.scenesFor = nv.ev;
@@ -667,7 +671,8 @@
       .sort((a, b) => (pointEffectiveRemainM(b, k) ?? -1) - (pointEffectiveRemainM(a, k) ?? -1));
   }
   // 場面に割り当てる地点放送。発車後（post:k）は区間 k の手前、到着前（arr:k）は
-  // 区間 k-1 の後方。区間に1個だけなら到着前のみ（発車後場面自体を出さない。1.16.15）。
+  // 区間 k-1 の後方。区間に1個だけなら到着前のみ。割り当てが無い場面は
+  // 一覧自体に出さない（1.16.16。内蔵音声のみの場面は非表示）。
   // 3個以上は手前1個＋後方1個だけ割り当て、中間分は地点で自動再生のまま。
   function condPointForScene(scene) {
     if (!scene || (scene.kind !== "post" && scene.kind !== "arr")) return null;
@@ -705,11 +710,16 @@
     const find = id => {
       const i = scenes.findIndex(x => x.id === id);
       if (i >= 0) return i;
-      // 発車後場面が無い区間（地点放送1個＝到着前のみ）では次の到着前を指す
-      const m = /^post:(\d+)$/.exec(id);
+      // 非表示場面（内蔵音声のみ。1.16.16）を指す場合は、その位置以降で
+      // 最初の表示場面を指す。後ろに表示場面が無ければ最後の表示場面。
+      // 位置の順序は 到着前(k) → 発車前(始発のみ) → 発車後(k) → 到着前(k+1)。
+      const rank = (kind, k) => kind === "arr" ? k * 10 : kind === "pre" ? 1 : k * 10 + 2;
+      const m = /^(arr|pre|post):(\d+)$/.exec(id);
       if (m) {
-        const j = scenes.findIndex(x => x.id === "arr:" + (Number(m[1]) + 1));
+        const target = rank(m[1], Number(m[2]));
+        const j = scenes.findIndex(x => rank(x.kind, x.k) >= target);
         if (j >= 0) return j;
+        return scenes.length - 1;
       }
       return 0;
     };
