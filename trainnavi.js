@@ -1,4 +1,9 @@
-// trainnavi.js v1.16.13
+// trainnavi.js v1.16.14
+// 1.16.14: 車掌モード再生画面のテキスト表示を、再生中の言語・内容の1行だけに
+//        した（ユーザー指摘）。従来は日・英などを並べて再生中をハイライトして
+//        いたため、次に再生される英語行まで見えていた。本編・乗換・扉案内・
+//        初期設定啓発・追加スポット・単独スポットとも、再生中項目だけを
+//        「日：…」「英：…」の形で表示し、切り替わったら表示も切り替える。
 // 1.16.13: 右下スポット放送の左／右扉開案内で、会社別に登録した扉開扉
 //        方向案内パーツの音声を再生する（ユーザー報告）。扉パーツは
 //        condConfig.door に別保存のため、スポット一覧の内蔵項目へ
@@ -388,7 +393,7 @@
       #tnCond .ta-bars i { width:64px; height:14px; background:#e67e5a; display:block; }
       #tnCond .ta-script { margin:14px 4px 8px; font-size:clamp(13px,2.2vw,19px); line-height:1.7; min-height:3.4em; }
       #tnCond .ta-script .en { color:#334; }
-      #tnCond .ta-script .langrow { white-space:pre-wrap; border-radius:6px; padding:2px 8px; margin:2px -8px; opacity:.55; }
+      #tnCond .ta-script .langrow { white-space:pre-wrap; border-radius:6px; padding:2px 8px; margin:2px -8px; }
       #tnCond .ta-script .langrow.now { opacity:1; background:#fff; box-shadow:inset 0 0 0 2px #e67e5a; font-weight:bold; }
       #tnCond .ta-script .langrow .lbl { color:#b25b00; font-size:.82em; margin-right:.5em; }
       #tnCond .ta-time { text-align:center; font-size:clamp(13px,2.2vw,19px); margin:18px 0 8px; font-variant-numeric:tabular-nums; }
@@ -608,7 +613,7 @@
       spotLangs: { ja: false, en: false, zh: false, ko: false }, spotLangTouched: false,
       doors: {}, added: {}, done: new Set(), volume: 5, bright: 1, volOpen: false,
       playing: false, paused: false, repeat: false, elapsed: 0, total: 0, timer: null,
-      src: null, tok: 0, loading: false, nowLang: null, nowText: "",
+      src: null, tok: 0, loading: false, nowLang: null, nowText: "", nowSegs: null,
       sig: "", scenesFor: null, scenes: null, curIdx: -1 };
   }
   nv.cond = condInit();
@@ -1015,20 +1020,63 @@
       ${condVolOverlayHtml()}
     </div>`;
   }
-  // 再生中の言語・内容を再生画面に反映する（1.16.7）。再描画を待たず直接書き換える
-  function condShowNow(lang, text) {
+  // 再生画面のテキストは、再生中の言語・内容の1行だけを出す（1.16.14）。
+  // 次に再生される言語の行は出さない。
+  function condLangShort(lang) {
+    return { ja: "日", en: "英", zh: "中", ko: "韓" }[lang] || lang || "";
+  }
+  function condNowRowHtml(lang, text) {
+    if (!lang || !text) return "";
+    return `<div class="langrow now" data-lang="${lang}">${condLangShort(lang)}：${esc(text)}</div>`;
+  }
+  function condShowNow(lang, text, keepSegs) {
     if (!nv.cond) return;
+    if (!keepSegs) nv.cond.nowSegs = null;
     nv.cond.nowLang = lang || null;
     nv.cond.nowText = text || "";
-    document.querySelectorAll("#taScript .langrow").forEach(row => {
-      row.classList.toggle("now", !!lang && row.dataset.lang === lang);
-    });
-    const spot = document.getElementById("taNowSpot");
-    if (spot) {
-      spot.style.display = text ? "" : "none";
-      spot.innerHTML = text ? `<span class="lbl">追加</span>${esc(text)}` : "";
-      spot.classList.toggle("now", !!text);
+    const script = document.getElementById("taScript");
+    if (script) script.innerHTML = condNowRowHtml(nv.cond.nowLang, nv.cond.nowText);
+  }
+  // 合成文（地点音源なし）の表示切り替え用。経過時間で日→英へ切り替える。
+  function condSetNowSegs(segs) {
+    nv.cond.nowSegs = segs && segs.length ? segs : null;
+    if (nv.cond.nowSegs) condShowNow(segs[0].lang, segs[0].text, true);
+  }
+  function condSyntheticSegs(script) {
+    const jaText = script.ja.join("");
+    const enText = script.en.join(" ");
+    const segs = [];
+    if (nv.cond.langs.ja && jaText) {
+      const parts = script.ja.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
+      segs.push({ lang: "ja", text: jaText,
+                  dur: Math.max(2, jaText.length * 0.26 + parts.length * PART_GAP) });
     }
+    if (nv.cond.langs.en && enText) {
+      segs.push({ lang: "en", text: jaText || enText,
+                  dur: Math.max(2, enText.split(/\s+/).filter(Boolean).length * 0.5 + PART_GAP) });
+    }
+    if (!segs.length && jaText) segs.push({ lang: "ja", text: jaText, dur: Math.max(2, jaText.length * 0.26) });
+    return segs;
+  }
+  // 再生前・読み込み中は最初の1行だけ、再生中は現在項目の1行だけ（1.16.14）
+  function condScriptNowHtml(script) {
+    if (nv.cond.nowLang && nv.cond.nowText)
+      return condNowRowHtml(nv.cond.nowLang, nv.cond.nowText);
+    let rows = [];
+    if (script.texts && COND_LANGS.some(([k]) => script.texts[k] && (!script.avail || script.avail[k]))) {
+      rows = COND_LANGS.filter(([k]) => script.texts[k] && (!script.avail || script.avail[k]) &&
+        (nv.cond.langs[k] || !COND_LANGS.some(([x]) => nv.cond.langs[x]) && k === "ja"))
+        .map(([k]) => [k, script.texts[k]]);
+    } else {
+      if (nv.cond.langs.ja && script.ja.length) rows.push(["ja", script.ja.join("")]);
+      if (nv.cond.langs.en && script.en.length)
+        rows.push(["en", script.ja.join("") || script.en.join(" ")]);
+      if (!rows.length && script.ja.length) rows.push(["ja", script.ja.join("")]);
+      if (!rows.length && script.addedJa && script.addedJa.length)
+        rows.push(["ja", script.addedJa.join(" / ")]);
+    }
+    const row = rows.find(([k]) => k === nv.cond.nowLang) || rows[0];
+    return row ? condNowRowHtml(row[0], row[1]) : "";
   }
   function condPlayHtml() {
     const isSpot = nv.cond.screen === "spotplay";
@@ -1069,16 +1117,7 @@
           <div class="ta-langlbl">放送言語</div>
           <div class="ta-bars">${bars}</div>
         </div>
-        <div class="ta-script" id="taScript">
-          ${script.texts && COND_LANGS.some(([k]) => script.texts[k] && (!script.avail || script.avail[k]))
-            ? COND_LANGS.filter(([k]) => script.texts[k] && (!script.avail || script.avail[k]) &&
-                (nv.cond.langs[k] || !COND_LANGS.some(([x]) => nv.cond.langs[x]) && k === "ja")).map(([k]) =>
-                `<div class="langrow${nv.cond.nowLang === k ? " now" : ""}" data-lang="${k}">${{ ja: "日", en: "英", zh: "中", ko: "韓" }[k]}：${esc(script.texts[k])}</div>`).join("")
-            : `${nv.cond.langs.ja ? `<div>日：${esc(script.ja.join(""))}</div>` : ""}
-               ${nv.cond.langs.en && script.en.length ? `<div class="en">英：${esc(script.en.join(" "))}</div>` : ""}
-               ${script.addedJa && script.addedJa.length ? `<div>追加：${esc(script.addedJa.join(" / "))}</div>` : ""}`}
-          <div class="langrow" id="taNowSpot" style="display:none"></div>
-        </div>
+        <div class="ta-script" id="taScript">${condScriptNowHtml(script)}</div>
         <div class="ta-time" id="taTime">${condFmtTime(nv.cond.elapsed)} / ${condFmtTime(nv.cond.total)}</div>
         <div class="ta-pause-row">${pauseBtn}${repeatBtn}</div>
         ${opts}
@@ -1239,7 +1278,7 @@
       if (i >= items.length) { nv.cond.src = null; nv.speaking = false; nv.cond.playingSeq = false; onDone(); return; }
       const it = items[i++];
       nv.cond.seq.index = i;
-      condShowNow(it.lang, it.label && it.label !== "本編" ? `${it.label}${(it.displayText || it.text) ? "：" + (it.displayText || it.text) : ""}` : "");
+      condShowNow(it.lang, it.displayText || it.text || it.label || "");
       const d = durOf(it);
       if (d && nv.audio && nv.audio.state === "running") {
         if (d.dur <= 0.05) { next(); return; }
@@ -1282,7 +1321,9 @@
   async function condPlayPoint(scene, script, my) {
     const plan = condPointPlan(scene, script.point);
     if (!plan.length) { // 音源も文も無い時は従来の合成文へ
-      say(condParts(condScript(scene, true)));
+      const fallback = condScript(scene, true);
+      condSetNowSegs(condSyntheticSegs(fallback));
+      say(condParts(fallback));
       const started = Date.now();
       const poll = setInterval(() => {
         if (nv.cond.tok !== my) { clearInterval(poll); return; }
@@ -1309,9 +1350,10 @@
         : { ja: true, en: false, zh: false, ko: false };
       const items = condSpotItems(spot, langs);
       if (items.length) condPlayItems(items, my, () => condFinish());
-      else say(condParts(script));
+      else { condSetNowSegs(condSyntheticSegs(script)); say(condParts(script)); }
     } else if (script.point) condPlayPoint(scene, script, my);
     else {
+      condSetNowSegs(condSyntheticSegs(script));
       say(condParts(script));
       const started = Date.now();
       const poll = setInterval(() => {
@@ -1333,6 +1375,15 @@
       if (!nv.cond.on || !onPlayScreen) { clearInterval(nv.cond.timer); return; }
       if (nv.cond.playing && !nv.cond.paused) {
         nv.cond.elapsed += 0.25;
+        if (nv.cond.nowSegs && nv.cond.nowSegs.length > 1) {
+          let acc = 0, seg = nv.cond.nowSegs[nv.cond.nowSegs.length - 1];
+          for (const x of nv.cond.nowSegs) {
+            acc += x.dur;
+            if (nv.cond.elapsed < acc) { seg = x; break; }
+          }
+          if (seg.lang !== nv.cond.nowLang || seg.text !== nv.cond.nowText)
+            condShowNow(seg.lang, seg.text, true);
+        }
         const t = document.getElementById("taTime");
         if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
         if (nv.cond.elapsed >= nv.cond.total && !nv.cond.loading && !nv.cond.src && !nv.cond.playingSeq &&
@@ -1351,7 +1402,7 @@
   function condStopPlayback(stopAudio) {
     clearInterval(nv.cond.timer); nv.cond.timer = null;
     nv.cond.playing = false; nv.cond.paused = false; nv.cond.repeat = false; nv.cond.playingSeq = false;
-    nv.cond.nowLang = null; nv.cond.nowText = "";
+    nv.cond.nowLang = null; nv.cond.nowText = ""; nv.cond.nowSegs = null;
     nv.cond.tok = (nv.cond.tok || 0) + 1; nv.cond.loading = false;
     if (nv.cond.src) { try { nv.cond.src.onended = null; nv.cond.src.stop(); } catch (e) {} nv.cond.src = null; }
     if (stopAudio) { cancelSpeech(); nv.speaking = false; }
@@ -1362,7 +1413,7 @@
     const scene = condSceneById(id);
     if (!scene) return;
     nv.cond.sel = id; nv.cond.spotSel = null; nv.cond.screen = "play";
-    nv.cond.nowLang = null; nv.cond.nowText = "";
+    nv.cond.nowLang = null; nv.cond.nowText = ""; nv.cond.nowSegs = null;
     nv.cond.elapsed = 0; nv.cond.total = condEstimate(condScript(scene), scene);
     nv.cond.playing = false; nv.cond.paused = nv.cond.method !== "auto";
     nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
