@@ -1,4 +1,12 @@
-// trainnavi.js v1.16.18
+// trainnavi.js v1.16.19
+// 1.16.19: 車掌モードの無音をフル再生（ユーザー指示）。1.16.18では頭の
+//        無音を最大0.25秒・末尾の無音を最大0.8秒まで残してそれ以上を
+//        削っていたが、上限をやめて区間 [from, to) の頭・末尾の無音も
+//        全部そのまま再生する。言語セグメント（英語開始フラグの手前等）
+//        の内側の無音も同様で、総時間表示にもフル無音を含める。
+//        頭40ms・末尾60msのフェードはノイズフロアの段差対策として残す。
+//        地点放送の自動再生とフェーズ放送は従来どおり前後の無音を
+//        15ms残して削る（トリガー位置の校正を崩さないため）。
 // 1.16.18: 登録音声の音量均等化（ユーザー要望）。ファイルごとに録音レベルが
 //        違うため、再生側でデコード済みバッファの再生区間を解析し、
 //        ゲート付きRMS（100msブロック、絶対ゲート-50dBFS・相対ゲート
@@ -1701,38 +1709,17 @@
       return gain;
     } catch (e) { return 1; }
   }
-  // 車掌モードのパーツ移行（1.16.18）。拍として入れた無音を残す上限と、
-  // 移行時のフェード長。調整する時はここだけ変える。
-  const COND_HEAD_KEEP = 0.25; // 頭の無音を残す上限（秒）
-  const COND_TAIL_KEEP = 0.8;  // 末尾の無音を残す上限（秒）
+  // 車掌モードのパーツ移行フェード（1.16.18）。無音は上限なしでフル再生
+  // する（1.16.19。拍として入れた頭・末尾の無音を削らない）。
   const COND_FADE_IN = 0.04;   // 再生開始のフェードイン（秒）
   const COND_FADE_OUT = 0.06;  // 再生終了のフェードアウト（秒）
-  const condRangeMemo = new WeakMap();
-  // 車掌モード項目の再生範囲。区間 [fromSec, toSec)（null はファイル端）の
-  // 内側で、頭・末尾の無音を COND_HEAD_KEEP / COND_TAIL_KEEP まで残して
-  // それ以上を削る。区間全体が無音なら dur 0。
+  // 車掌モード項目の再生範囲。区間 [fromSec, toSec)（null はファイル端）を
+  // そのまま全部再生する。頭・末尾の無音も削らない（言語セグメントの
+  // 内側の無音も同様）。総時間表示もこの dur を使うのでフル無音込み。
   function condRange(buf, fromSec, toSec) {
-    const key = (fromSec == null ? "" : fromSec.toFixed(2)) + ":" + (toSec == null ? "" : toSec.toFixed(2));
-    let m = condRangeMemo.get(buf);
-    if (m && m.has(key)) return m.get(key);
-    let r = { off: 0, dur: buf.duration };
-    try {
-      const sr = buf.sampleRate, d = buf.getChannelData(0), th = 0.015;
-      const i0 = Math.max(0, Math.floor((fromSec == null ? 0 : fromSec) * sr));
-      const i1 = Math.min(buf.length, Math.ceil((toSec == null ? buf.duration : toSec) * sr));
-      let a = i0, b = i1 - 1;
-      while (a < i1 && Math.abs(d[a]) < th) a++;
-      while (b > a && Math.abs(d[b]) < th) b--;
-      if (a >= i1 || b <= a) r = { off: i0 / sr, dur: 0 };
-      else {
-        const start = Math.max(i0, a - Math.round(sr * COND_HEAD_KEEP));
-        const end = Math.min(i1, b + 1 + Math.round(sr * COND_TAIL_KEEP));
-        r = { off: start / sr, dur: (end - start) / sr };
-      }
-    } catch (e) {}
-    if (!m) { m = new Map(); condRangeMemo.set(buf, m); }
-    m.set(key, r);
-    return r;
+    const off = Math.max(0, Math.min(buf.duration, fromSec == null ? 0 : fromSec));
+    const end = Math.max(off, Math.min(buf.duration, toSec == null ? buf.duration : toSec));
+    return { off, dur: end - off };
   }
   // 均等化ゲイン＋音量スライダーを掛けて出力へつなぐ。持ち上げた音声の
   // ピークで硬くクリップしないよう、|x|>0.8 から滑らかに潰すソフトクリップを
