@@ -4,7 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.2 -->
+<!-- version: 1.4.3 -->
+<!-- 1.4.3: 初期設定啓発の選択肢表示を登録状態に合わせた（ユーザー報告）。
+     会社別設定の扉パーツに音声を登録済みでも「左扉開案内（内蔵）」と
+     出ていたため、登録言語つきで「（音声登録済み：日本語・英語）」と
+     表示する。会社別スポットも音声登録済みなら同様に表示し、扉パーツを
+     変更したら選択肢へすぐ反映する。再生側は trainnavi.js 1.16.13 で
+     初期設定啓発経由でも登録音声を優先する。 -->
 <!-- 1.4.2: 会社別設定だけでも保存できるようにした。扉パーツ等だけ設定して
      保存しても、新規スポットフォームが未入力なら無視して保存を通す。
      スポット名だけ／内容だけの入力途中は、会社別設定は保存しつつ
@@ -1556,14 +1562,37 @@ async function saveAllWithCfg() {
     return false;
   } finally { btns.forEach(b => b.disabled = false); }
 }
-/* 区間フォームの初期設定啓発の選択肢（会社別スポット＋内蔵） */
+/* 区間フォームの初期設定啓発の選択肢（会社別スポット＋内蔵）。
+   会社別設定に音声が登録済みの項目は「（内蔵）」ではなく、登録言語つきで
+   「（音声登録済み：日本語・英語）」と出す（1.4.3）。左／右扉開案内は
+   会社別スポットではなく扉パーツ（condConfig.door）側に登録されるため、
+   そちらも見る。再生側（trainnavi.js）も同じ取り込みで登録音声を優先する。 */
+function spotAudioLabel(audio) {
+  const langs = LANGS.filter(([lang]) => audio && audio[lang]).map(([, , name]) => name);
+  return langs.length ? `（音声登録済み：${langs.join("・")}）` : "";
+}
 function renderSpotIdChoices() {
   const box = $("fSpotIds");
   const company = $("fCompany").value;
   if (!company) { box.innerHTML = `<span class="mut">会社を選ぶと、その会社のスポット放送が出ます</span>`; return; }
-  const comp = companySpots(company).map(sp => [sp.id, sp.name || sp.id]);
+  const cfg = (condConfig.companies && condConfig.companies[company]) || {};
+  const doorAudio = side => {
+    const parts = cfg.door && cfg.door[side];
+    if (!parts) return null;
+    const audio = {};
+    for (const [lang] of LANGS) if (parts[lang] && parts[lang].audioUrl) audio[lang] = parts[lang].audioUrl;
+    return audio;
+  };
+  const comp = companySpots(company).map(sp => {
+    // 会社別スポットで未登録の言語は扉パーツで補われる（trainnavi.js と同じ）
+    const audio = { ...((sp.id === "left" || sp.id === "right") ? doorAudio(sp.id) : null), ...(sp.audio || {}) };
+    return [sp.id, (sp.name || sp.id) + spotAudioLabel(audio)];
+  });
   const ids = new Set(comp.map(([id]) => id));
-  const all = [...comp, ...BUILTIN_SPOTS.filter(([id]) => !ids.has(id)).map(([id, , name]) => [id, name + "（内蔵）"])];
+  const all = [...comp, ...BUILTIN_SPOTS.filter(([id]) => !ids.has(id)).map(([id, , name]) => {
+    const label = (id === "left" || id === "right") ? spotAudioLabel(doorAudio(id)) : "";
+    return [id, name + (label || "（内蔵）")];
+  })];
   const extras = selSpotIds.filter(id => !all.some(([x]) => x === id));
   box.innerHTML = [...all, ...extras.map(id => [id, id + "（未登録）"])].map(([id, name]) =>
     `<label class="condchip"><input type="checkbox" value="${esc(id)}"${selSpotIds.includes(id) ? " checked" : ""}>${esc(name)}</label>`).join("");
@@ -1632,6 +1661,7 @@ function syncCfgDoor() {
     if (!Object.keys(door[side]).length) delete door[side];
   }
   if (Object.keys(door).length) cfg.door = door; else delete cfg.door;
+  renderSpotIdChoices(); // 初期設定啓発の「音声登録済み」表示へ即反映（1.4.3）
 }
 function renderCfgDoor() {
   const company = cfgCompanyName();
