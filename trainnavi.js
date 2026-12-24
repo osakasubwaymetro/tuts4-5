@@ -1,4 +1,18 @@
-// trainnavi.js v1.16.2
+// trainnavi.js v1.16.3
+// 1.16.3: 車掌モードの基本放送の音源に地点放送を使う（ユーザー要望）。その走行区間で
+//        自列車に適用できる地点放送（会社・路線・区間・種別／行先条件が一致）が
+//        2個以上あったら、手前（remainM が大きい方）を発車後放送、後方（remainM が
+//        小さい方）を到着前放送にする。1個だけなら到着前放送のみに使う（発車後は
+//        従来の合成文）。3個以上は手前1個＋後方1個だけを車掌放送に割り当て、
+//        中間分は従来どおり地点で自動再生する。割り当てた地点放送は車掌モード中は
+//        地点で自動再生しない（二重再生防止。車掌画面でタップして鳴らす）。
+//        自列車に適用できる地点放送が1個もない列車では車掌ボタン自体を非表示にする。
+//        割り当てのない場面（発車前・地点放送のない区間など）は従来どおり合成／端末音声。
+//        追加スポット放送は地点放送の後に従来どおり合成で続ける。扉開・乗り換え案内は
+//        地点放送を使う場面の基本放送には適用しない（録音済み音源のため）。
+//        日英分割音声（audioJaUrl／audioEnUrl）が登録された地点では、車掌画面の
+//        英語ON/OFF（放送言語）で英語部を付けるかどうかを選べる。未分割の
+//        audioUrl は従来どおりそのまま再生する（別系統Cloudflareへの移行・分割は未実施）。
 // 1.16.2: 最終フェーズ「しょていていもく」パーツだけ、ユーザーが用意した自前音声に
 //        差し替え（ユーザー要望）。音声は地点放送と同じ Cloudflare KV（navi-audio/）に
 //        置き、合成サーバーや旧キャッシュより優先して読み込む。両数「n」は従来どおり
@@ -512,6 +526,7 @@
       method: "auto", transfer: true, langs: { ja: true, en: true, zh: false, ko: false },
       doors: {}, added: {}, done: new Set(), volume: 5, bright: 1, volOpen: false,
       playing: false, paused: false, repeat: false, elapsed: 0, total: 0, timer: null,
+      src: null, tok: 0, loading: false,
       sig: "", scenesFor: null, scenes: null, curIdx: -1 };
   }
   nv.cond = condInit();
@@ -540,6 +555,53 @@
   function condSceneById(id) {
     return condScenes().scenes.find(x => x.id === id) || null;
   }
+  // ---------- 車掌放送の音源＝地点放送（1.16.3） ----------
+  // nv.points は読み込み時に会社・路線・区間・種別／行先条件で自列車用に絞り込み済み。
+  // ここでは区間ごとに remainM の大きい順（手前＝先に通過する地点から）に並べる。
+  function pointEffectiveRemainM(p, k) {
+    if (typeof p.remainM === "number" && isFinite(p.remainM)) return p.remainM;
+    const b = nv.ev && nv.ev[k + 1];
+    if (b && b.c && isFinite(p.lat) && isFinite(p.lon)) return dist({ lat: p.lat, lon: p.lon }, b.c);
+    return null;
+  }
+  function condSegmentPoints(k) {
+    if (!nv.ev || k < 0 || k + 1 >= nv.ev.length) return [];
+    return (nv.points || [])
+      .filter(p => pointSegIndex(p) === k && pointCondOk(p, k))
+      .sort((a, b) => (pointEffectiveRemainM(b, k) ?? -1) - (pointEffectiveRemainM(a, k) ?? -1));
+  }
+  // 場面に割り当てる地点放送。発車後（post:k）は区間 k の手前、到着前（arr:k）は
+  // 区間 k-1 の後方。区間に1個だけなら到着前のみ（発車後は割り当てなし＝従来の合成文）。
+  // 3個以上は手前1個＋後方1個だけ割り当て、中間分は地点で自動再生のまま。
+  function condPointForScene(scene) {
+    if (!scene || (scene.kind !== "post" && scene.kind !== "arr")) return null;
+    const k = scene.kind === "post" ? scene.k : scene.k - 1;
+    const pts = condSegmentPoints(k);
+    if (!pts.length) return null;
+    if (pts.length === 1) return scene.kind === "arr" ? pts[0] : null;
+    return scene.kind === "post" ? pts[0] : pts[pts.length - 1];
+  }
+  // 車掌放送に割り当て済みの地点（区間つきキー）。車掌モード中は地点で自動再生しない。
+  function condAssignedPointKeys() {
+    const keys = new Set();
+    if (!nv.ev) return keys;
+    for (let k = 0; k + 1 < nv.ev.length; k++) {
+      const pts = condSegmentPoints(k);
+      if (pts.length === 1) keys.add("point:" + pts[0].id + ":" + k);
+      else if (pts.length >= 2) {
+        keys.add("point:" + pts[0].id + ":" + k);
+        keys.add("point:" + pts[pts.length - 1].id + ":" + k);
+      }
+    }
+    return keys;
+  }
+  // 自列車に適用できる地点放送が1個もなければ車掌ボタン自体を出さない（1.16.3）。
+  function condHasPoints() { return (nv.points || []).length > 0; }
+  function updateCondBtn() {
+    const b = document.getElementById("tnCondBtn");
+    if (b) b.style.display = condHasPoints() ? "" : "none";
+    if (!condHasPoints() && nv.cond && nv.cond.on) setConductor(false);
+  }
   // 現在位置から「次の放送」の場面番号を決める（赤い行）。
   function condAutoIdx(loc, phase) {
     const { scenes } = condScenes();
@@ -565,7 +627,16 @@
   function condDoor(scene) {
     return nv.cond.doors[scene.id] || (scene.kind === "arr" ? "left" : "none");
   }
-  function condScript(scene) {
+  function condScript(scene, ignorePoint) {
+    const point = ignorePoint ? null : condPointForScene(scene);
+    if (point) { // 地点放送の音源を使う場面（1.16.3）。扉開・乗り換え・言語選択は基本放送に適用しない
+      const ja = [point.text || "地点放送の音声を再生します。"];
+      (nv.cond.added[scene.id] || []).forEach(id => {
+        const sp = COND_SPOTS.find(x => x.id === id);
+        if (sp) ja.push(sp.text);
+      });
+      return { ja, en: [], point };
+    }
     const type = (nv.meta && nv.meta.type) || "普通";
     const bound = (nv.meta && nv.meta.bound) || (nv.ev.length ? nv.ev[nv.ev.length - 1].name : "");
     const next = nv.ev[scene.k + 1] ? nv.ev[scene.k + 1].name : "";
@@ -605,14 +676,14 @@
   }
   function setConductor(on) {
     if (!nv.cond) nv.cond = condInit();
-    nv.cond.on = !!on;
+    nv.cond.on = !!on && condHasPoints(); // 地点放送が無ければ車掌モード自体を開かない（1.16.3）
     nv.cond.screen = "list"; nv.cond.sel = null; nv.cond.spotSel = null; nv.cond.volOpen = false;
     nv.cond.sig = ""; nv.cond.curIdx = -1;
     if (!nv.cond.on) condStopPlayback(false);
     const ov = document.getElementById("tnOverlay");
     if (ov) ov.classList.toggle("cond", nv.cond.on);
     const b = document.getElementById("tnCondBtn");
-    if (b) { b.classList.toggle("on", nv.cond.on); b.textContent = nv.cond.on ? "🎤 車掌ON" : "🎤 車掌"; }
+    if (b) { b.classList.toggle("on", nv.cond.on); b.textContent = nv.cond.on ? "🎤 車掌ON" : "🎤 車掌"; b.style.display = condHasPoints() ? "" : "none"; }
     if (nv.cond.on) renderCond(nv.lastLoc, nv.lastPhase);
   }
   function condFmtTime(sec) {
@@ -768,7 +839,7 @@
     const cur = condCurrentIdx(loc, phase);
     const sig = JSON.stringify([nv.cond.screen, nv.cond.sel, nv.cond.spotSel, nv.cond.spotFrom, nv.cond.spotTab,
       nv.cond.method, nv.cond.transfer, nv.cond.langs, nv.cond.doors, nv.cond.added, [...nv.cond.done],
-      nv.cond.volume, nv.cond.volOpen, nv.cond.paused, nv.cond.repeat, cur, condAutoIdx(loc, phase), nv.ev.length]);
+      nv.cond.volume, nv.cond.volOpen, nv.cond.paused, nv.cond.repeat, cur, condAutoIdx(loc, phase), nv.ev.length, nv.pointSig]);
     if (sig === nv.cond.sig) return;
     nv.cond.sig = sig;
     const prevScroll = (() => { const l = document.getElementById("taList"); return l ? l.scrollTop : null; })();
@@ -785,6 +856,72 @@
       } else if (prevScroll != null) list.scrollTop = prevScroll;
     }
   }
+  function condAddedTexts(scene) {
+    return (nv.cond.added[scene.id] || [])
+      .map(id => COND_SPOTS.find(x => x.id === id)).filter(Boolean).map(sp => sp.text);
+  }
+  // 地点放送の音源で基本放送を鳴らす（1.16.3）。音声ファイルがあればそれを再生し、
+  // 終わったら追加スポット放送を合成で続ける。ファイルが無い・取れない時は読み上げ文、
+  // それも無ければ従来の合成文へフォールバックする。
+  async function condPlayPoint(scene, script, my) {
+    const point = script.point;
+    const added = condAddedTexts(scene);
+    const addedParts = added.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
+    // 日英分割音声があれば日本語→（英語ONの時だけ）英語の順に続けて再生する。
+    // 未分割は従来の audioUrl 1本。
+    const urls = (point.audioJaUrl || point.audioEnUrl)
+      ? [point.audioJaUrl, nv.cond.langs.en ? point.audioEnUrl : null].filter(Boolean)
+      : (point.audioUrl ? [point.audioUrl] : []);
+    if (urls.length && nv.audio) {
+      nv.cond.loading = true;
+      try {
+        if (!nv.pointBufs) nv.pointBufs = new Map();
+        const bufs = [];
+        for (const u of urls) {
+          let buf = nv.pointBufs.get(u);
+          if (!buf) { buf = await ttsDecode(await preloadPointAudio(u)); nv.pointBufs.set(u, buf); }
+          bufs.push(buf);
+        }
+        if (nv.cond.tok !== my) return;
+        if (nv.audio.state !== "running") { try { await Promise.race([nv.audio.resume(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} }
+        if (nv.cond.tok !== my) return;
+        if (nv.audio.state === "running") {
+          nv.cond.loading = false;
+          nv.speaking = true; nv.spokenAnything = true;
+          const totalDur = bufs.reduce((s, b) => s + trimInfo(b).dur, 0);
+          nv.cond.total = Math.max(1, Math.round(totalDur + (added.length ? condEstimate({ ja: added, en: [] }) : 0)));
+          const t = document.getElementById("taTime");
+          if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
+          const playAt = i => {
+            if (nv.cond.tok !== my) return;
+            if (i >= bufs.length) {
+              nv.cond.src = null; nv.speaking = false;
+              if (addedParts.length) {
+                nv.cond.total = nv.cond.elapsed + condEstimate({ ja: added, en: [] });
+                say(addedParts);
+              } else condFinish();
+              return;
+            }
+            const tr = trimInfo(bufs[i]), src = nv.audio.createBufferSource();
+            src.buffer = bufs[i];
+            if (nv.cond.volume !== 5) {
+              const g = nv.audio.createGain(); g.gain.value = nv.cond.volume / 5;
+              src.connect(g); g.connect(pipAudioTarget());
+            } else src.connect(pipAudioTarget());
+            nv.cond.src = src;
+            src.onended = () => playAt(i + 1);
+            src.start(nv.audio.currentTime + 0.03, tr.off, tr.dur);
+          };
+          playAt(0);
+          return;
+        }
+      } catch (e) { /* 読み上げ文／従来文へフォールバック */ }
+      if (nv.cond.tok !== my) return;
+      nv.cond.loading = false;
+    }
+    if (point.text) { say([point.text, ...addedParts]); return; }
+    say(condParts(condScript(scene, true)));
+  }
   function condSpeakCurrent() {
     const isSpot = nv.cond.screen === "spotplay";
     const scene = isSpot ? null : condSceneById(nv.cond.sel);
@@ -795,7 +932,9 @@
     nv.cond.elapsed = 0;
     nv.cond.playing = true; nv.cond.paused = false;
     unlockAudio();
-    say(condParts(script));
+    const my = nv.cond.tok = (nv.cond.tok || 0) + 1;
+    if (script.point) condPlayPoint(scene, script, my);
+    else say(condParts(script));
     condStartTimer();
     nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
   }
@@ -807,7 +946,8 @@
         nv.cond.elapsed += 0.25;
         const t = document.getElementById("taTime");
         if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
-        if (nv.cond.elapsed >= nv.cond.total && (!nv.speaking || nv.cond.elapsed > nv.cond.total + 25)) condFinish();
+        if (nv.cond.elapsed >= nv.cond.total && !nv.cond.loading && !nv.cond.src &&
+            (!nv.speaking || nv.cond.elapsed > nv.cond.total + 25)) condFinish();
       }
     }, 250);
   }
@@ -821,7 +961,9 @@
   function condStopPlayback(stopAudio) {
     clearInterval(nv.cond.timer); nv.cond.timer = null;
     nv.cond.playing = false; nv.cond.paused = false; nv.cond.repeat = false;
-    if (stopAudio) cancelSpeech();
+    nv.cond.tok = (nv.cond.tok || 0) + 1; nv.cond.loading = false;
+    if (nv.cond.src) { try { nv.cond.src.onended = null; nv.cond.src.stop(); } catch (e) {} nv.cond.src = null; }
+    if (stopAudio) { cancelSpeech(); nv.speaking = false; }
     try { if (window.speechSynthesis && speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
     try { if (nv.audio && nv.audio.state === "suspended") nv.audio.resume(); } catch (e) {}
   }
@@ -888,6 +1030,7 @@
     else if (act === "vol") { nv.cond.volume = Math.max(0, Math.min(10, nv.cond.volume + Number(v))); rerender(); }
   }
   function renderBtns() {
+    updateCondBtn();
     const v = document.getElementById("tnVoiceBtn"); v.classList.toggle("off", !nv.voiceOn);
     const waiting = nv.voiceOn && ttsEnabled() && !tts.ready; // 音声API設定あり＆まだ起きていない
     v.classList.toggle("wait", waiting);
@@ -1623,7 +1766,7 @@
       const d = await r.json();
       if (nv.token !== token || !nv.stops) return;
       const next = (Array.isArray(d.points) ? d.points : [])
-        .filter(p => p && p.enabled !== false && (p.text || p.audioUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
+        .filter(p => p && p.enabled !== false && (p.text || p.audioUrl || p.audioJaUrl || p.audioEnUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
       const sig = JSON.stringify(next);
       const changed = sig !== nv.pointSig;
       // 初回読み込み後に初めて現れたポイントは「新規」として扱う（通過直後でも鳴らせるように）
@@ -1633,6 +1776,8 @@
       nv.points = next;
       nv.pointSig = sig;
       nv.pointsLoaded = true;
+      updateCondBtn(); // 地点放送の有無で車掌ボタンの表示を切り替える（1.16.3）
+      if (nv.cond && nv.cond.on) { nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase); }
       // 保留分は新しい登録内容（音声・地点）に差し替え、消えたポイントの保留は捨てる
       nv.pointPending = nv.pointPending.flatMap(x => {
         const p = next.find(q => String(q.id) === String(x.p.id));
@@ -1641,7 +1786,7 @@
         return [{ key: x.key, k: x.k, p, thr }];
       });
       if (changed || manual) nv.pointLog = `再読込 ${next.length}件` + (fresh.length ? `（新規${fresh.length}件）` : "");
-      next.forEach(p => { if (p.audioUrl) preloadPointAudio(p.audioUrl); }); // 新規音声も先読み
+      next.forEach(p => { [p.audioUrl, p.audioJaUrl, p.audioEnUrl].forEach(u => { if (u) preloadPointAudio(u); }); }); // 新規音声も先読み
       ttsPump(); // 読み上げ文の先行生成
       tick(); // 新規ポイントが現在区間なら、すぐ判定に回す
     } catch (e) { if (manual) nv.pointLog = "再読込失敗: " + (e && e.message); /* 取れなければ前のポイントで通常運転 */ }
@@ -1744,8 +1889,11 @@
     const D = pointRemainD(loc);
     if (D == null) return;
     const k = loc.k;
+    // 車掌モード中、車掌放送に割り当てた地点放送は地点で自動再生しない（1.16.3。二重再生防止。
+    // 車掌画面でタップして鳴らす。中間分など割り当てのない地点放送は従来どおり自動再生）
+    const condAssigned = (nv.cond && nv.cond.on) ? condAssignedPointKeys() : null;
     // 区間が変わったら、前の区間の保留は捨てる
-    nv.pointPending = nv.pointPending.filter(x => x.k === k);
+    nv.pointPending = nv.pointPending.filter(x => x.k === k && !(condAssigned && condAssigned.has(x.key)));
     for (const p of nv.points) {
       if (pointSegIndex(p) !== k || !pointCondOk(p, k)) continue;
       const key = "point:" + p.id + ":" + k;
@@ -1757,6 +1905,10 @@
         else continue;
       }
       const thr = pointThreshold(remainM, getCarPos());
+      if (condAssigned && condAssigned.has(key)) {
+        if (D <= thr) { nv.spoken.add(key); nv.pointFresh.delete(key); } // 通過分は自動再生済み扱い（車掌画面からは鳴らせる）
+        continue;
+      }
       if (D > thr + 20) { nv.pointArmed.add(key); nv.pointFresh.delete(key); continue; }
       if (D <= thr) {
         // 地点より手前で見ていた（armed）時だけ鳴らす。開始時点で既に過ぎていたら鳴らさない。
@@ -2013,7 +2165,7 @@
     nv.cars = entry.cars ? String(entry.cars) : (lsGet(CAR_KEY, "") || (window.__cars||""));
     document.getElementById("tnNo").textContent = entry.trainNumber || (entry.unban ? `運番${entry.unban}` : "");
     renderBtns(); renderCars(); setConductor(false);
-    nv.points = []; nv.pointArmed = new Set(); nv.pointPending = []; nv.pointSeen = new Set(); nv.pointFresh = new Set(); nv.pointsLoaded = false; nv.pointSig = ""; nv.pointLog = ""; stopPointSpeech();
+    nv.points = []; nv.pointArmed = new Set(); nv.pointPending = []; nv.pointSeen = new Set(); nv.pointFresh = new Set(); nv.pointsLoaded = false; nv.pointSig = ""; nv.pointLog = ""; stopPointSpeech(); updateCondBtn();
     startGps(); loadCoords(nv.token); loadPoints(nv.token);
     clearInterval(nv.pointTimer);
     nv.pointTimer = setInterval(() => { if (nv.stops) loadPoints(nv.token); }, 15000); // 起動中の新規登録を即反映（1.14.7）
@@ -2044,5 +2196,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints };
 })();
