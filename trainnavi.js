@@ -1,4 +1,11 @@
-// trainnavi.js v1.16.9
+// trainnavi.js v1.16.10
+// 1.16.10: 再生表示を日本語文中心にシンプル化（ユーザー要望、
+//        navi_conductor.html 1.4.0）。登録は「日本語で文を1つ＋各言語音声」
+//        の形になり、再生画面は「日：日本語文」「英：日本語文」のように
+//        言語ラベル＋日本語文で表示する（英語音声の再生中も日本語文）。
+//        再生中の言語のハイライトは従来どおり。乗換・扉・啓発・追加
+//        スポットの再生中表示も日本語文で出す。既存の他言語テキストは
+//        読み上げ用に保持するが表示には使わない。
 // 1.16.9: スポット放送まわりの仕様変更（ユーザー要望）。
 //        ・扉開案内／ドアの手動扱い／半自動ドア発車／段差注意喚起／
 //          半自動扉開案内はスポットの「到着・発車」カテゴリに入れた。
@@ -738,8 +745,9 @@
     for (const [lang] of COND_LANGS) {
       if (!langsState[lang]) continue;
       const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
-      if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text });
-      else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text });
+      const displayText = condSpotText(sp, "ja") || sp.name; // 表示は日本語文（1.16.10）
+      if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText });
+      else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText });
     }
     return items;
   }
@@ -766,12 +774,17 @@
   function condScript(scene, ignorePoint) {
     const point = ignorePoint ? null : condPointForScene(scene);
     if (point) { // 地点放送の音源を使う場面（1.16.3）。扉開・乗り換え・言語選択は基本放送に適用しない
-      const ja = [point.text || point.textJa || "地点放送の音声を再生します。"];
-      const addedJa = condAddedItems(scene).map(it => it.text).filter(Boolean);
-      // 言語別テキスト（1.16.7）。再生画面で言語ごとに並べて表示する
-      const texts = { ja: point.textJa || point.text || "", en: point.textEn || "",
-                      zh: point.textZh || "", ko: point.textKo || "" };
-      return { ja, en: [], point, texts, addedJa };
+      const jaText = point.textJa || point.text || "";
+      const ja = [jaText || "地点放送の音声を再生します。"];
+      const addedJa = condAddedItems(scene).map(it => it.displayText || it.text).filter(Boolean);
+      // 表示は「日：日本語文」「英：日本語文」形式（1.16.10）。行は音声／
+      // 区間がある言語だけ出し、文は全言語とも日本語文を使う
+      const avail = { ja: !!(point.audioUrl || point.audioJaUrl || jaText),
+                      en: !!(point.audioEnUrl || point.enStartSec),
+                      zh: !!(point.audioZhUrl || point.zhStartSec),
+                      ko: !!(point.audioKoUrl || point.koStartSec) };
+      const texts = jaText ? { ja: jaText, en: jaText, zh: jaText, ko: jaText } : null;
+      return { ja, en: [], point, texts, avail, addedJa };
     }
     const type = (nv.meta && nv.meta.type) || "普通";
     const bound = (nv.meta && nv.meta.bound) || (nv.ev.length ? nv.ev[nv.ev.length - 1].name : "");
@@ -791,11 +804,16 @@
     const door = condDoor(scene);
     if (door === "left") ja.push("お出口は左側です。");
     if (door === "right") ja.push("お出口は右側です。");
-    return { ja, en, addedJa: condAddedItems(scene).map(it => it.text).filter(Boolean) };
+    return { ja, en, addedJa: condAddedItems(scene).map(it => it.displayText || it.text).filter(Boolean) };
   }
   function condSpotScript(spot) {
-    return { ja: [condSpotText(spot, "ja")].filter(Boolean),
-             en: [condSpotText(spot, "en")].filter(Boolean), addedJa: [] };
+    const jaText = condSpotText(spot, "ja");
+    const avail = {};
+    for (const [lang] of COND_LANGS)
+      avail[lang] = !!(condSpotAudio(spot, lang) || condSpotText(spot, lang));
+    return { ja: [jaText].filter(Boolean),
+             en: [condSpotText(spot, "en")].filter(Boolean), addedJa: [],
+             texts: jaText ? { ja: jaText, en: jaText, zh: jaText, ko: jaText } : null, avail };
   }
   // 合成文の基本放送だけ（追加スポットは基本放送の後に別途流す。1.16.9）
   function condParts(script) {
@@ -972,9 +990,10 @@
           <div class="ta-bars">${bars}</div>
         </div>
         <div class="ta-script" id="taScript">
-          ${script.texts && COND_LANGS.some(([k]) => script.texts[k])
-            ? COND_LANGS.filter(([k]) => script.texts[k]).map(([k, label]) =>
-                `<div class="langrow${nv.cond.nowLang === k ? " now" : ""}" data-lang="${k}"><span class="lbl">${label}</span>${esc(script.texts[k])}</div>`).join("")
+          ${script.texts && COND_LANGS.some(([k]) => script.texts[k] && (!script.avail || script.avail[k]))
+            ? COND_LANGS.filter(([k]) => script.texts[k] && (!script.avail || script.avail[k]) &&
+                (nv.cond.langs[k] || !COND_LANGS.some(([x]) => nv.cond.langs[x]) && k === "ja")).map(([k]) =>
+                `<div class="langrow${nv.cond.nowLang === k ? " now" : ""}" data-lang="${k}">${{ ja: "日", en: "英", zh: "中", ko: "韓" }[k]}：${esc(script.texts[k])}</div>`).join("")
             : `${nv.cond.langs.ja ? `<div>日：${esc(script.ja.join(""))}</div>` : ""}
                ${nv.cond.langs.en && script.en.length ? `<div class="en">英：${esc(script.en.join(" "))}</div>` : ""}
                ${script.addedJa && script.addedJa.length ? `<div>追加：${esc(script.addedJa.join(" / "))}</div>` : ""}`}
@@ -1048,32 +1067,37 @@
       if (kind === "main") {
         const split = point["audio" + cap + "Url"];
         const text = point["text" + cap] || (lang === "ja" ? point.text || "" : "");
-        if (split) items.push({ url: split, from: null, to: null, lang, label: "本編", text });
+        const displayText = point.textJa || point.text || "";
+        if (split) items.push({ url: split, from: null, to: null, lang, label: "本編", text, displayText });
         else {
           const seg = segOfLang(lang);
-          if (seg) items.push({ ...seg, lang, label: "本編", text });
+          if (seg) items.push({ ...seg, lang, label: "本編", text, displayText });
           else if (lang === "ja" && text)
-            items.push({ tts: [text], lang, label: "本編", text });
+            items.push({ tts: [text], lang, label: "本編", text, displayText });
         }
       } else if (kind === "transfer") {
         const url = point["audioTransfer" + cap + "Url"];
         const text = point["textTransfer" + cap] || "";
-        if (url) items.push({ url, from: null, to: null, lang, label: "乗換", text });
-        else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: "乗換", text });
+        const displayText = point.textTransferJa || "";
+        if (url) items.push({ url, from: null, to: null, lang, label: "乗換", text, displayText });
+        else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: "乗換", text, displayText });
       } else if (kind === "door") {
         if (doorSide !== "left" && doorSide !== "right") continue;
         const part = cfg && cfg.door && cfg.door[doorSide] && cfg.door[doorSide][lang];
         if (!part) continue; // 会社別パーツ未登録なら飛ばす（既存の鳴り方を変えない）
-        if (part.audioUrl) items.push({ url: part.audioUrl, from: null, to: null, lang, label: "扉開案内", text: part.text || "" });
-        else if (part.text) items.push({ tts: part.text.split(/(?<=。)/).filter(Boolean), lang, label: "扉開案内", text: part.text });
+        const jaPart = cfg.door[doorSide].ja;
+        const displayText = (jaPart && jaPart.text) || "";
+        if (part.audioUrl) items.push({ url: part.audioUrl, from: null, to: null, lang, label: "扉開案内", text: part.text || "", displayText });
+        else if (part.text) items.push({ tts: part.text.split(/(?<=。)/).filter(Boolean), lang, label: "扉開案内", text: part.text, displayText });
       } else if (kind === "spot") {
         // 初期設定啓発：区間登録時にスポット放送から選んだもの（spotIds）
         for (const id of point.spotIds || []) {
           const sp = condSpotById(id, point.company);
           if (!sp) continue;
           const url = condSpotAudio(sp, lang), text = condSpotText(sp, lang);
-          if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text });
-          else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text });
+          const displayText = condSpotText(sp, "ja") || sp.name;
+          if (url) items.push({ url, from: null, to: null, lang, label: sp.name, text, displayText });
+          else if (text) items.push({ tts: text.split(/(?<=。)/).filter(Boolean), lang, label: sp.name, text, displayText });
         }
       }
     }
@@ -1128,7 +1152,7 @@
       if (nv.cond.tok !== my) return;
       if (i >= items.length) { nv.cond.src = null; nv.speaking = false; nv.cond.playingSeq = false; onDone(); return; }
       const it = items[i++];
-      condShowNow(it.lang, it.label && it.label !== "本編" ? `${it.label}${it.text ? "：" + it.text : ""}` : "");
+      condShowNow(it.lang, it.label && it.label !== "本編" ? `${it.label}${(it.displayText || it.text) ? "：" + (it.displayText || it.text) : ""}` : "");
       const d = durOf(it);
       if (d && nv.audio && nv.audio.state === "running") {
         if (d.dur <= 0.05) { next(); return; }

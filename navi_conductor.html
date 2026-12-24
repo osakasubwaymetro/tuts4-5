@@ -4,7 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.3.1 -->
+<!-- version: 1.4.0 -->
+<!-- 1.4.0: 入力UIをシンプル化（ユーザー要望）。まず日本語で文を1つ入れて
+     （本編は textJa＝読み上げ文 text と同値、乗換は textTransferJa、
+     スポットは text.ja、扉パーツは左右それぞれ ja の text）、各言語音声は
+     アップロードボタンだけにした。言語ごとのテキスト欄は廃止。既存の
+     他言語テキスト（textEn 等）は編集時に保持して保存で消さない。
+     再生時は「日：日本語文」「英：日本語文」の形で表示する
+     （trainnavi.js 1.16.10）。 -->
 <!-- 1.3.1: 再生ボタンの横にダウンロードボタンを追加（ユーザー要望）。
      一覧の再生ボタン横、一覧の各音声URL行、セット音声の試聴プレイヤー横、
      言語別・乗換・扉パーツ・スポットの「設定中」表示横、会社別スポット
@@ -106,7 +113,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
 <main id="app">
 <div class="card">
   <h2>車内放送（車掌モード）</h2>
-  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。音声は2通りの入れ方ができます。(1) 日本語・英語・中国語・韓国語をそれぞれ別ファイルで「言語別音声」に追加する。(2) セット音声1本を上げて「言語開始位置」に「ここからは英語／中国語／韓国語」の秒数を入れる。どちらも車掌画面の放送言語ON/OFFで、ONの言語だけ鳴ります。各言語のテキスト欄に再生内容を入れておくと、再生中にその言語の内容が車掌画面に表示されます。区間音声は本編（日本語・英語・中国語・韓国語）に加えて乗換（乗換日本語・乗換英語・乗換中国語・乗換韓国語）と初期設定啓発（スポット放送から選択）も付けられます。再生順・扉開案内パーツ・スポット放送の内容は「5. 会社別設定」で会社ごとに設定します。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
+  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。音声は2通りの入れ方ができます。(1) 日本語・英語・中国語・韓国語をそれぞれ別ファイルで「言語別音声」に追加する。(2) セット音声1本を上げて「言語開始位置」に「ここからは英語／中国語／韓国語」の秒数を入れる。どちらも車掌画面の放送言語ON/OFFで、ONの言語だけ鳴ります。まず日本語で文を入れて、各言語の音声を追加してください。再生中は「日：日本語文」「英：日本語文」のように、言語ラベル＋日本語文が車掌画面に表示されます。区間音声は本編（日本語・英語・中国語・韓国語）に加えて乗換（乗換日本語・乗換英語・乗換中国語・乗換韓国語）と初期設定啓発（スポット放送から選択）も付けられます。再生順・扉開案内パーツ・スポット放送の内容は「5. 会社別設定」で会社ごとに設定します。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
 </div>
 
 <div class="card">
@@ -146,7 +153,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
   </div>
   <div class="mut">種別・行先はマスタ（sujitype / bound）の候補から選びます。判定は従来どおりダイヤデータの表記で行い、種別は部分一致です（例：「快速」で区間快速・新快速も含みます）。</div>
   <div class="row">
-    <div style="flex:2 1 260px"><label>読み上げ文（合成音声で読む文。既存ファイルだけの時は空でも可）</label><input id="fText" autocomplete="off" placeholder="例: まもなく、○○です" style="width:100%"></div>
+    <div style="flex:2 1 260px"><label>日本語の文（まずこれを入れてください。再生表示と読み上げに使います。音声だけの時は空でも可）</label><textarea id="fText" placeholder="例: まもなく、○○、○○です。お出口は左側です" style="width:100%;min-height:44px;resize:vertical"></textarea></div>
   </div>
   <div class="row">
     <div style="flex:2 1 260px"><label>音声ファイル（任意。あれば合成より優先。mp3 / m4a / wav / ogg / aac、8MBまで。アップロードするとCloudflareに保存されます）</label>
@@ -159,7 +166,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div style="flex:0 0 auto"><label><input type="checkbox" id="fEnabled" checked> 有効</label></div>
   </div>
   <div class="row">
-    <div style="flex:2 1 260px"><label>言語別音声とテキスト（任意。言語ごとに自由に追加できます。音声はmp3 / m4a / wav / ogg / aac、8MBまで。テキストは再生中に車掌画面へ表示される内容です。言語別音声がある言語は、セット音声のその言語区間より優先されます。言語開始位置が未設定のセット音声は日本語として扱われます）</label>
+    <div style="flex:2 1 260px"><label>各言語の音声（任意。言語ごとに自由に追加できます。音声はmp3 / m4a / wav / ogg / aac、8MBまで。言語別音声がある言語は、セット音声のその言語区間より優先されます。言語開始位置が未設定のセット音声は日本語として扱われます）</label>
       <div class="langbox">
         <h3>日本語</h3>
         <div class="row" style="align-items:center">
@@ -167,8 +174,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadJa" type="button">日本語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioJaMsg">日本語音声は未設定です</div>
-        <label>日本語テキスト（再生内容）</label>
-        <textarea id="fTextJa" placeholder="例: まもなく、○○、○○です。お出口は左側です"></textarea>
       </div>
       <div class="langbox">
         <h3>英語</h3>
@@ -177,8 +182,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadEn" type="button">英語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioEnMsg">英語音声は未設定です</div>
-        <label>英語テキスト（再生内容）</label>
-        <textarea id="fTextEn" placeholder="例: We will soon arrive at ○○. The doors on the left side will open"></textarea>
       </div>
       <div class="langbox">
         <h3>中国語</h3>
@@ -187,8 +190,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadZh" type="button">中国語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioZhMsg">中国語音声は未設定です</div>
-        <label>中国語テキスト（再生内容）</label>
-        <textarea id="fTextZh" placeholder="例: 即将到达○○站"></textarea>
       </div>
       <div class="langbox">
         <h3>韓国語</h3>
@@ -197,13 +198,11 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadKo" type="button">韓国語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioKoMsg">韓国語音声は未設定です</div>
-        <label>韓国語テキスト（再生内容）</label>
-        <textarea id="fTextKo" placeholder="例: 곧 ○○역에 도착합니다"></textarea>
       </div>
     </div>
   </div>
   <div class="row">
-    <div style="flex:2 1 260px"><label>乗換の言語別音声とテキスト（任意。本編の次に、同じ言語の乗換が鳴ります。未登録の言語は飛ばします）</label>
+    <div style="flex:2 1 260px"><label>乗換（任意。まず乗換の日本語の文を入れて、各言語の音声を追加してください。本編の次に、同じ言語の乗換が鳴ります。未登録の言語は飛ばします）</label>
       <div class="langbox">
         <h3>乗換日本語</h3>
         <div class="row" style="align-items:center">
@@ -211,7 +210,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferJa" type="button">乗換日本語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioTransferJaMsg">乗換日本語音声は未設定です</div>
-        <label>乗換日本語テキスト（再生内容）</label>
+        <label>乗換の日本語の文（再生表示と読み上げに使います）</label>
         <textarea id="fTextTransferJa" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
       </div>
       <div class="langbox">
@@ -221,8 +220,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferEn" type="button">乗換英語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioTransferEnMsg">乗換英語音声は未設定です</div>
-        <label>乗換英語テキスト（再生内容）</label>
-        <textarea id="fTextTransferEn" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
       </div>
       <div class="langbox">
         <h3>乗換中国語</h3>
@@ -231,8 +228,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferZh" type="button">乗換中国語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioTransferZhMsg">乗換中国語音声は未設定です</div>
-        <label>乗換中国語テキスト（再生内容）</label>
-        <textarea id="fTextTransferZh" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
       </div>
       <div class="langbox">
         <h3>乗換韓国語</h3>
@@ -241,8 +236,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnUploadTransferKo" type="button">乗換韓国語音声をアップロード</button></div>
         </div>
         <div class="mut" id="audioTransferKoMsg">乗換韓国語音声は未設定です</div>
-        <label>乗換韓国語テキスト（再生内容）</label>
-        <textarea id="fTextTransferKo" placeholder="例: ○○線、△△線はお乗り換えです"></textarea>
       </div>
     </div>
   </div>
@@ -311,7 +304,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
   <div id="cfgOrder" style="margin-top:6px"></div>
   <div class="row" style="margin-top:6px"><div style="flex:0 0 auto"><button class="sub" id="btnCfgOrderReset" type="button">既定順（JR西日本式）に戻す</button></div></div>
   <h2 style="margin-top:14px">扉開扉方向案内の音声パーツ（会社ごと・言語別）</h2>
-  <div class="mut">区間ごとではなく、会社ごとに「日本語はこれ、英語はこれ」と設定します。車掌画面の扉開（左／右）に応じて鳴ります。未登録の言語は飛ばします。</div>
+  <div class="mut">区間ごとではなく、会社ごとに設定します。まず左右それぞれ日本語の文を入れて、各言語の音声を追加してください。車掌画面の扉開（左／右）に応じて鳴ります。未登録の言語は飛ばします。</div>
   
       <div class="langbox">
         <h3>左扉開・日本語</h3>
@@ -320,7 +313,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftJa" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorLeftJaMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
+        <label>左扉開の日本語の文（再生表示と読み上げに使います）</label>
         <textarea id="cfgDoorLeftJaText" placeholder="例: お出口は左側です"></textarea>
       </div>
       <div class="langbox">
@@ -330,8 +323,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftEn" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorLeftEnMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
-        <textarea id="cfgDoorLeftEnText" placeholder="例: お出口は左側です"></textarea>
       </div>
       <div class="langbox">
         <h3>左扉開・中国語</h3>
@@ -340,8 +331,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftZh" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorLeftZhMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
-        <textarea id="cfgDoorLeftZhText" placeholder="例: お出口は左側です"></textarea>
       </div>
       <div class="langbox">
         <h3>左扉開・韓国語</h3>
@@ -350,8 +339,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorLeftKo" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorLeftKoMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
-        <textarea id="cfgDoorLeftKoText" placeholder="例: お出口は左側です"></textarea>
       </div>
       <div class="langbox">
         <h3>右扉開・日本語</h3>
@@ -360,7 +347,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightJa" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorRightJaMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
+        <label>右扉開の日本語の文（再生表示と読み上げに使います）</label>
         <textarea id="cfgDoorRightJaText" placeholder="例: お出口は左側です"></textarea>
       </div>
       <div class="langbox">
@@ -370,8 +357,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightEn" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorRightEnMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
-        <textarea id="cfgDoorRightEnText" placeholder="例: お出口は左側です"></textarea>
       </div>
       <div class="langbox">
         <h3>右扉開・中国語</h3>
@@ -380,8 +365,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightZh" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorRightZhMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
-        <textarea id="cfgDoorRightZhText" placeholder="例: お出口は左側です"></textarea>
       </div>
       <div class="langbox">
         <h3>右扉開・韓国語</h3>
@@ -390,8 +373,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgDoorRightKo" type="button">アップロード</button></div>
         </div>
         <div class="mut" id="cfgDoorRightKoMsg">未設定です</div>
-        <label>テキスト（再生内容）</label>
-        <textarea id="cfgDoorRightKoText" placeholder="例: お出口は左側です"></textarea>
       </div>
   <h2 style="margin-top:14px">スポット放送（会社ごと）</h2>
   <div class="mut">この会社で使うスポット放送の内容です。カテゴリは「到着・発車」（扉開案内・ドアの手動扱い・半自動ドア発車・段差注意喚起・半自動扉開案内など）と「接続案内等」です。内蔵スポットと同じ名前で登録すると、内蔵の代わりにこちらが鳴ります。区間の初期設定啓発もここから選びます。</div>
@@ -411,7 +392,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotJa" type="button">日本語音声をアップロード</button></div>
         </div>
         <div class="mut" id="cfgSpotJaMsg">日本語音声は未設定です</div>
-        <label>日本語テキスト（再生内容）</label>
+        <label>日本語の文（まずこれを入れてください。再生表示と読み上げに使います）</label>
         <textarea id="cfgSpotJaText"></textarea>
       </div>
       <div class="langbox">
@@ -421,8 +402,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotEn" type="button">英語音声をアップロード</button></div>
         </div>
         <div class="mut" id="cfgSpotEnMsg">英語音声は未設定です</div>
-        <label>英語テキスト（再生内容）</label>
-        <textarea id="cfgSpotEnText"></textarea>
       </div>
       <div class="langbox">
         <h3>中国語</h3>
@@ -431,8 +410,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotZh" type="button">中国語音声をアップロード</button></div>
         </div>
         <div class="mut" id="cfgSpotZhMsg">中国語音声は未設定です</div>
-        <label>中国語テキスト（再生内容）</label>
-        <textarea id="cfgSpotZhText"></textarea>
       </div>
       <div class="langbox">
         <h3>韓国語</h3>
@@ -441,8 +418,6 @@ tr.editing td{background:rgba(230,126,34,.14)}
           <div style="flex:0 0 auto"><button class="sub" id="btnCfgSpotKo" type="button">韓国語音声をアップロード</button></div>
         </div>
         <div class="mut" id="cfgSpotKoMsg">韓国語音声は未設定です</div>
-        <label>韓国語テキスト（再生内容）</label>
-        <textarea id="cfgSpotKoText"></textarea>
       </div>
   <div id="cfgSpotModeMsg" class="modeNew" style="border-radius:6px;padding:6px 9px;margin-top:8px;font-size:13px">新規スポット登録中</div>
   <div class="row" style="margin-top:8px">
@@ -479,6 +454,12 @@ let condConfig = { companies: {} }; // 会社別設定（再生順・扉パー�
 let cfgSpotEditingId = null;
 let cfgDoorAudioUrl = { left: { ja: "", en: "", zh: "", ko: "" }, right: { ja: "", en: "", zh: "", ko: "" } };
 let cfgSpotAudioUrl = { ja: "", en: "", zh: "", ko: "" };
+/* 1.4.0: 日本語文1つ＋各言語音声の形にし、他言語テキスト欄は廃止。
+   既存の他言語テキストは編集時にここへ保持して保存で消さない */
+let formLangText = { en: "", zh: "", ko: "" };
+let formTransferText = { en: "", zh: "", ko: "" };
+let cfgDoorText = { left: { en: "", zh: "", ko: "" }, right: { en: "", zh: "", ko: "" } };
+let cfgSpotText = { en: "", zh: "", ko: "" };
 const ORDER_TOKENS = LANGS.flatMap(([lang, , name]) => [
   [lang, name], ["transfer:" + lang, "乗換" + name],
   ["door:" + lang, "扉開案内" + name], ["spot:" + lang, "初期設定啓発" + name],
@@ -713,7 +694,7 @@ function renderList() {
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}_セット音声`)}` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>${dlBtnHtml(p["audio" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_${label}`)}`).join("")}${LANGS.filter(([k, cap]) => p["text" + cap]).map(([k, cap, label]) => `<br><span class="mut">${label}テキスト: ${esc(p["text" + cap])}</span>`).join("")}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}: ${esc(p["audioTransfer" + cap + "Url"] || p["textTransfer" + cap])}</span>${p["audioTransfer" + cap + "Url"] ? dlBtnHtml(p["audioTransfer" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_乗換${label}`) : ""}`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
+      <td>${esc(p.textJa || p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}_セット音声`)}` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>${dlBtnHtml(p["audio" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_${label}`)}`).join("")}${p.textTransferJa ? `<br><span class="mut">乗換の日本語文: ${esc(p.textTransferJa)}</span>` : ""}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}音声: ${esc(p["audioTransfer" + cap + "Url"])}</span>${p["audioTransfer" + cap + "Url"] ? dlBtnHtml(p["audioTransfer" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_乗換${label}`) : ""}`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap">${(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
@@ -959,7 +940,7 @@ function editPoint(id) {
   selTypes = condList(p.types); selBounds = condList(p.bounds);
   setCompanyRoute(p.company || "", p.route || "",
     { from: p.fromStation || "", to: p.toStation || "" });
-  $("fText").value = p.text || "";
+  $("fText").value = p.textJa || p.text || "";
   $("fAudioFile").value = "";
   $("fEnStart").value = p.enStartSec ? p.enStartSec : "";
   $("fZhStart").value = p.zhStartSec ? p.zhStartSec : "";
@@ -969,10 +950,11 @@ function editPoint(id) {
   for (const [lang, cap] of LANGS) {
     $("fAudio" + cap + "File").value = "";
     setLangAudio(lang, p["audio" + cap + "Url"] || "");
-    $("fText" + cap).value = p["text" + cap] || "";
+    if (lang !== "ja") formLangText[lang] = p["text" + cap] || ""; // 既存の他言語テキストは保持（1.4.0）
     $("fAudioTransfer" + cap + "File").value = "";
     setTransferAudio(lang, p["audioTransfer" + cap + "Url"] || "");
-    $("fTextTransfer" + cap).value = p["textTransfer" + cap] || "";
+    if (lang === "ja") $("fTextTransferJa").value = p.textTransferJa || "";
+    else formTransferText[lang] = p["textTransfer" + cap] || "";
   }
   selSpotIds = Array.isArray(p.spotIds) ? [...p.spotIds] : [];
   renderSpotIdChoices();
@@ -999,11 +981,11 @@ function clearForm(keepCompanyRoute) {
   for (const [lang, cap] of LANGS) {
     $("fAudio" + cap + "File").value = "";
     setLangAudio(lang, "");
-    $("fText" + cap).value = "";
+    if (lang !== "ja") { formLangText[lang] = ""; formTransferText[lang] = ""; }
     $("fAudioTransfer" + cap + "File").value = "";
     setTransferAudio(lang, "");
-    $("fTextTransfer" + cap).value = "";
   }
+  $("fTextTransferJa").value = "";
   selSpotIds = [];
   renderSpotIdChoices();
   $("fEnabled").checked = true;
@@ -1053,13 +1035,12 @@ $("btnAdd").onclick = async () => {
   }
   const langAudio = { ...formLangAudioUrl };
   const transferAudio = { ...formTransferAudioUrl };
-  const transferText = {};
-  for (const [lang, cap] of LANGS) transferText[lang] = $("fTextTransfer" + cap).value.trim();
-  const langText = {};
-  for (const [lang, cap] of LANGS) langText[lang] = $("fText" + cap).value.trim();
+  // 日本語文1つ（本編＝fText、乗換＝fTextTransferJa）。他言語テキストは既存値を保持（1.4.0）
+  const transferText = { ja: $("fTextTransferJa").value.trim(), ...formTransferText };
+  const langText = { ja: text, ...formLangText };
   if (!text && !audioUrl && !LANGS.some(([lang]) => langAudio[lang])) {
     $("btnAdd").disabled = false;
-    return msg("読み上げ文・音声ファイル・言語別音声のどれかを入れてください");
+    return msg("日本語の文・音声ファイル・各言語音声のどれかを入れてください");
   }
   const flagVal = id => { const r = $(id).value.trim(); return r === "" ? null : Number(r); };
   const enStartSec = flagVal("fEnStart"), zhStartSec = flagVal("fZhStart"), koStartSec = flagVal("fKoStart");
@@ -1419,7 +1400,7 @@ function syncCfgDoor() {
     door[side] = {};
     for (const [lang, cap] of LANGS) {
       const audioUrl = cfgDoorAudioUrl[side][lang];
-      const text = $("cfgDoor" + Side + cap + "Text").value.trim();
+      const text = lang === "ja" ? $("cfgDoor" + Side + "JaText").value.trim() : cfgDoorText[side][lang];
       if (audioUrl || text) door[side][lang] = { ...(audioUrl ? { audioUrl } : {}), ...(text ? { text } : {}) };
     }
     if (!Object.keys(door[side]).length) delete door[side];
@@ -1435,7 +1416,8 @@ function renderCfgDoor() {
       const part = cfg.door && cfg.door[side] && cfg.door[side][lang];
       $("cfgDoor" + Side + cap + "File").value = "";
       setCfgDoorAudio(side, lang, part && part.audioUrl || "");
-      $("cfgDoor" + Side + cap + "Text").value = part && part.text || "";
+      if (lang === "ja") $("cfgDoor" + Side + "JaText").value = part && part.text || "";
+      else cfgDoorText[side][lang] = part && part.text || ""; // 既存の他言語テキストは保持（1.4.0）
     }
   }
 }
@@ -1453,7 +1435,7 @@ for (const side of ["left", "right"]) {
       } catch (e) { $("cfgDoor" + Side + cap + "Msg").innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`; }
       finally { $("btnCfgDoor" + Side + cap).disabled = false; }
     };
-    $("cfgDoor" + Side + cap + "Text").addEventListener("change", syncCfgDoor);
+    if (lang === "ja") $("cfgDoor" + Side + "JaText").addEventListener("change", syncCfgDoor);
   }
 }
 /* 会社別スポット */
@@ -1487,8 +1469,8 @@ function renderCfgSpots() {
     (spots.length ? spots.map(sp => `<tr${sp.id === cfgSpotEditingId ? ' class="editing"' : ""}>
       <td>${esc(sp.name || sp.id)}</td>
       <td>${sp.tab === "conn" ? "接続案内等" : "到着・発車"}</td>
-      <td>${LANGS.filter(([k]) => (sp.audio && sp.audio[k]) || (sp.text && sp.text[k]))
-        .map(([k, , label]) => `${label}: ${esc((sp.audio && sp.audio[k]) || sp.text[k])}${sp.audio && sp.audio[k] ? dlBtnHtml(sp.audio[k], `${company}_${sp.name || sp.id}_${label}`) : ""}`).join("<br>") || "—"}</td>
+      <td>${sp.text && sp.text.ja ? esc(sp.text.ja) + "<br>" : ""}${LANGS.filter(([k]) => sp.audio && sp.audio[k])
+        .map(([k, , label]) => `${label}音声: ${esc(sp.audio[k])}${dlBtnHtml(sp.audio[k], `${company}_${sp.name || sp.id}_${label}`)}`).join("<br>") || (sp.text && sp.text.ja ? "" : "—")}</td>
       <td style="white-space:nowrap"><button class="sm sub" data-cfgspot-edit="${esc(sp.id)}" type="button">編集</button>
       <button class="sm ng" data-cfgspot-del="${esc(sp.id)}" type="button">削除</button></td></tr>`).join("")
       : `<tr><td class="mut" colspan="4">この会社のスポットはまだありません（内蔵スポットが鳴ります）</td></tr>`);
@@ -1524,7 +1506,8 @@ function editCfgSpot(id) {
   for (const [lang, cap] of LANGS) {
     $("cfgSpot" + cap + "File").value = "";
     setCfgSpotAudio(lang, sp.audio && sp.audio[lang] || "");
-    $("cfgSpot" + cap + "Text").value = sp.text && sp.text[lang] || "";
+    if (lang === "ja") $("cfgSpotJaText").value = sp.text && sp.text.ja || "";
+    else cfgSpotText[lang] = sp.text && sp.text[lang] || ""; // 既存の他言語テキストは保持（1.4.0）
   }
   updateCfgSpotModeUI();
   renderCfgSpots();
@@ -1536,7 +1519,7 @@ function clearCfgSpotForm() {
   for (const [lang, cap] of LANGS) {
     $("cfgSpot" + cap + "File").value = "";
     setCfgSpotAudio(lang, "");
-    $("cfgSpot" + cap + "Text").value = "";
+    if (lang === "ja") $("cfgSpotJaText").value = ""; else cfgSpotText[lang] = "";
   }
   updateCfgSpotModeUI();
 }
@@ -1561,12 +1544,12 @@ $("btnCfgSpotAdd").onclick = async () => {
   const audio = {}, text = {};
   for (const [lang, cap] of LANGS) {
     if (cfgSpotAudioUrl[lang]) audio[lang] = cfgSpotAudioUrl[lang];
-    const t = $("cfgSpot" + cap + "Text").value.trim();
+    const t = lang === "ja" ? $("cfgSpotJaText").value.trim() : cfgSpotText[lang];
     if (t) text[lang] = t;
   }
   if (!Object.keys(audio).length && !Object.keys(text).length) {
     $("btnCfgSpotAdd").disabled = false;
-    return msg("音声かテキストのどれかを入れてください");
+    return msg("日本語の文か音声のどれかを入れてください");
   }
   const cfg = cfgOf(company);
   if (!Array.isArray(cfg.spots)) cfg.spots = [];
