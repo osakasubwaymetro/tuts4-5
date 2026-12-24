@@ -4,7 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.0.0 -->
+<!-- version: 1.1.0 -->
+<!-- 1.1.0: 4言語対応。英語に加えて中国語開始（zhStartSec）・韓国語開始
+     （koStartSec）フラグも設定できる。1本の音声内の「ここからは英語／
+     中国語／韓国語」の位置を入れると、車掌画面の放送言語ON/OFFで
+     その言語の区間だけ鳴らせる。言語別分割音声（audioZhUrl／audioKoUrl
+     含む）は編集時に保持する。地点放送ページは変更なし。 -->
 <!-- 1.0.0: 車内放送ページを地点放送ページ（navi_points.html）から分離（ユーザー
      要望。使いやすいUIはそのまま引き継ぐ）。車掌モードで鳴らす車内放送の
      追加と、英語開始フラグ（enStartSec＝音声内の「ここからは英語」の位置・秒）
@@ -76,7 +81,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
 <main id="app">
 <div class="card">
   <h2>車内放送（車掌モード）</h2>
-  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。日本語・英語セットの音声は分割せず、下の「英語開始位置」に「ここからは英語」の秒数を入れると、車掌画面で英語OFFの時にその位置で止まります。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
+  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。日本語・英語・中国語・韓国語セットの音声は分割せず、下の「言語開始位置」に「ここからは英語／中国語／韓国語」の秒数を入れると、車掌画面の放送言語ON/OFFでその言語の区間だけ鳴らせます。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
 </div>
 
 <div class="card">
@@ -129,17 +134,32 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div style="flex:0 0 auto"><label><input type="checkbox" id="fEnabled" checked> 有効</label></div>
   </div>
   <div class="row">
-    <div style="flex:2 1 260px"><label>英語開始位置（秒。日本語・英語セット音声の「ここからは英語」の位置。空欄なら分割なし＝常に最後まで再生。新しい音声ファイルを上げると外れます）</label>
+    <div style="flex:2 1 260px"><label>言語開始位置（秒。セット音声の「ここからは英語／中国語／韓国語」の位置。空欄の言語は区間なし。全部空欄なら分割なし＝常に最後まで再生。新しい音声ファイルを上げると外れます）</label>
       <div class="row" style="align-items:center">
-        <div style="flex:0 0 120px"><input id="fEnStart" type="number" min="0" step="0.1" placeholder="例: 24.5" style="width:100%"></div>
         <div style="flex:1 1 220px"><audio id="fAudioPreview" controls preload="metadata" style="width:100%;display:none"></audio></div>
       </div>
-      <div class="row" style="margin-top:4px">
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnSet" type="button">試聴の現在位置を英語開始に設定</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnPlay" type="button">英語開始位置から再生</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnClear" type="button">フラグ解除</button></div>
-        <div class="mut" id="enMsg"></div>
+      <div class="row" style="margin-top:4px;align-items:center">
+        <div style="flex:0 0 70px">英語開始</div>
+        <div style="flex:0 0 110px"><input id="fEnStart" type="number" min="0" step="0.1" placeholder="例: 24.5" style="width:100%"></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnSet" type="button">試聴位置を設定</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnPlay" type="button">ここから再生</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnClear" type="button">解除</button></div>
       </div>
+      <div class="row" style="margin-top:4px;align-items:center">
+        <div style="flex:0 0 70px">中国語開始</div>
+        <div style="flex:0 0 110px"><input id="fZhStart" type="number" min="0" step="0.1" placeholder="例: 48.0" style="width:100%"></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhSet" type="button">試聴位置を設定</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhPlay" type="button">ここから再生</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhClear" type="button">解除</button></div>
+      </div>
+      <div class="row" style="margin-top:4px;align-items:center">
+        <div style="flex:0 0 70px">韓国語開始</div>
+        <div style="flex:0 0 110px"><input id="fKoStart" type="number" min="0" step="0.1" placeholder="例: 72.0" style="width:100%"></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoSet" type="button">試聴位置を設定</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoPlay" type="button">ここから再生</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoClear" type="button">解除</button></div>
+      </div>
+      <div class="mut" id="enMsg"></div>
     </div>
   </div>
   <div id="modeMsg" class="modeNew">新規登録中：ボタンで新しいポイントとして一覧に追加されます</div>
@@ -402,7 +422,7 @@ function renderList() {
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap">${(p.audioUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button> ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
@@ -491,7 +511,7 @@ async function uploadAudioFile() {
     throw new Error(((d && d.error && d.error.message) || ("HTTP " + r.status)));
   }
   setFormAudio(d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB${d.unchanged ? "・保存済み" : ""}）`);
-  if ($("fEnStart")) $("fEnStart").value = ""; // 新しい音声では旧フラグ位置は当てにならない
+  if ($("fEnStart")) $("fEnStart").value = ""; $("fZhStart").value = ""; $("fKoStart").value = ""; // 新しい音声では旧フラグ位置は当てにならない
   return d.url;
 }
 $("btnUpload").onclick = async () => {
@@ -502,22 +522,28 @@ $("btnUpload").onclick = async () => {
   finally { $("btnUpload").disabled = false; }
 };
 
-/* 英語開始フラグ（1.0.0）: 試聴プレイヤーの現在位置から設定する */
-$("btnEnSet").onclick = () => {
-  const pv = $("fAudioPreview");
-  if (!pv || !pv.src) { $("enMsg").textContent = "先に音声ファイルを設定してください"; return; }
-  $("fEnStart").value = pv.currentTime.toFixed(1);
-  $("enMsg").textContent = `英語開始を ${pv.currentTime.toFixed(1)}秒 に設定しました（保存するまで反映されません）`;
-};
-$("btnEnPlay").onclick = () => {
-  const pv = $("fAudioPreview");
-  const v = Number($("fEnStart").value);
-  if (!pv || !pv.src) { $("enMsg").textContent = "先に音声ファイルを設定してください"; return; }
-  if (!isFinite(v) || v <= 0) { $("enMsg").textContent = "英語開始位置（秒）を入れてください"; return; }
-  pv.currentTime = v;
-  pv.play().catch(err => { $("enMsg").textContent = "再生失敗: " + err.message; });
-};
-$("btnEnClear").onclick = () => { $("fEnStart").value = ""; $("enMsg").textContent = "フラグを外しました（保存するまで反映されません）"; };
+/* 言語開始フラグ（1.0.0 英語／1.1.0 中国語・韓国語）: 試聴位置から設定する */
+for (const [input, setBtn, playBtn, clearBtn, label] of [
+  ["fEnStart", "btnEnSet", "btnEnPlay", "btnEnClear", "英語開始"],
+  ["fZhStart", "btnZhSet", "btnZhPlay", "btnZhClear", "中国語開始"],
+  ["fKoStart", "btnKoSet", "btnKoPlay", "btnKoClear", "韓国語開始"],
+]) {
+  $(setBtn).onclick = () => {
+    const pv = $("fAudioPreview");
+    if (!pv || !pv.src) { $("enMsg").textContent = "先に音声ファイルを設定してください"; return; }
+    $(input).value = pv.currentTime.toFixed(1);
+    $("enMsg").textContent = `${label}を ${pv.currentTime.toFixed(1)}秒 に設定しました（保存するまで反映されません）`;
+  };
+  $(playBtn).onclick = () => {
+    const pv = $("fAudioPreview");
+    const v = Number($(input).value);
+    if (!pv || !pv.src) { $("enMsg").textContent = "先に音声ファイルを設定してください"; return; }
+    if (!isFinite(v) || v <= 0) { $("enMsg").textContent = `${label}位置（秒）を入れてください`; return; }
+    pv.currentTime = v;
+    pv.play().catch(err => { $("enMsg").textContent = "再生失敗: " + err.message; });
+  };
+  $(clearBtn).onclick = () => { $(input).value = ""; $("enMsg").textContent = `${label}フラグを外しました（保存するまで反映されません）`; };
+}
 
 /* 新規／編集中の明示（1.2.1）。editingId が残ったまま次の登録をすると
    新規追加のつもりが既存ポイントの更新になってしまうため、状態を常に見せる */
@@ -544,6 +570,8 @@ function editPoint(id) {
   $("fText").value = p.text || "";
   $("fAudioFile").value = "";
   $("fEnStart").value = p.enStartSec ? p.enStartSec : "";
+  $("fZhStart").value = p.zhStartSec ? p.zhStartSec : "";
+  $("fKoStart").value = p.koStartSec ? p.koStartSec : "";
   $("enMsg").textContent = "";
   setFormAudio(p.audioUrl || "");
   $("fEnabled").checked = p.enabled !== false;
@@ -561,7 +589,7 @@ function clearForm(keepCompanyRoute) {
   editingId = null;
   selTypes = []; selBounds = [];
   $("fText").value = "";
-  $("fEnStart").value = "";
+  $("fEnStart").value = ""; $("fZhStart").value = ""; $("fKoStart").value = "";
   $("enMsg").textContent = "";
   setCompanyRoute(company, route, { from: "", to: "" });
   $("fAudioFile").value = "";
@@ -597,12 +625,16 @@ $("btnAdd").onclick = async () => {
     catch (e) { $("btnAdd").disabled = false; return msg("アップロード失敗: " + e.message); }
   }
   if (!text && !audioUrl) { $("btnAdd").disabled = false; return msg("読み上げ文か音声ファイルのどちらかを入れてください"); }
-  const enRaw = $("fEnStart").value.trim();
-  const enStartSec = enRaw === "" ? null : Number(enRaw);
-  if (enStartSec !== null && (!isFinite(enStartSec) || enStartSec <= 0 || enStartSec > 3600)) {
-    $("btnAdd").disabled = false; return msg("英語開始位置は0より大きい秒数で入れてください（空欄なら分割なし）");
+  const flagVal = id => { const r = $(id).value.trim(); return r === "" ? null : Number(r); };
+  const enStartSec = flagVal("fEnStart"), zhStartSec = flagVal("fZhStart"), koStartSec = flagVal("fKoStart");
+  for (const [v, label] of [[enStartSec, "英語"], [zhStartSec, "中国語"], [koStartSec, "韓国語"]]) {
+    if (v !== null && (!isFinite(v) || v <= 0 || v > 3600)) {
+      $("btnAdd").disabled = false; return msg(`${label}開始位置は0より大きい秒数で入れてください（空欄なら区間なし）`);
+    }
   }
-  if (enStartSec !== null && !audioUrl) { $("btnAdd").disabled = false; return msg("英語開始位置は音声ファイルがある時だけ設定できます"); }
+  if ((enStartSec !== null || zhStartSec !== null || koStartSec !== null) && !audioUrl) {
+    $("btnAdd").disabled = false; return msg("言語開始位置は音声ファイルがある時だけ設定できます");
+  }
   let remainM = null, note = "";
   try {
     const cands = await stationCoords(toStation);
@@ -627,10 +659,14 @@ $("btnAdd").onclick = async () => {
     lat: Math.round(pin.lat * 1e6) / 1e6, lon: Math.round(pin.lon * 1e6) / 1e6,
     remainM, text, audioUrl, enabled: $("fEnabled").checked,
     ...(types.length ? { types } : {}), ...(bounds.length ? { bounds } : {}),
-    // 英語開始フラグはこのページの入力が正（空欄ならフラグなし）。日英分割音声は保持する
+    // 言語開始フラグはこのページの入力が正（空欄ならフラグなし）。言語別分割音声は保持する
     ...(enStartSec ? { enStartSec } : {}),
+    ...(zhStartSec ? { zhStartSec } : {}),
+    ...(koStartSec ? { koStartSec } : {}),
     ...(prev && prev.audioJaUrl ? { audioJaUrl: prev.audioJaUrl } : {}),
     ...(prev && prev.audioEnUrl ? { audioEnUrl: prev.audioEnUrl } : {}),
+    ...(prev && prev.audioZhUrl ? { audioZhUrl: prev.audioZhUrl } : {}),
+    ...(prev && prev.audioKoUrl ? { audioKoUrl: prev.audioKoUrl } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
@@ -680,7 +716,7 @@ $("btnSave").onclick = async () => {
       bad_latlon: "地点の座標が不正", bad_remain: "残り距離が範囲外",
       no_audio: "読み上げ文も音声ファイルも無い", bad_audio_url: "音声URLが不正",
       remain_cleared: "残り距離が範囲外だったので未計算にして保存（再生側で計算）",
-      enstart_cleared: "英語開始位置が範囲外だったのでフラグを外して保存",
+      enstart_cleared: "言語開始位置が範囲外だったのでフラグを外して保存",
     };
     const fmtDetail = x => {
       const p = points[x.index] || x;

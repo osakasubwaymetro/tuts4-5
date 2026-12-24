@@ -1,4 +1,12 @@
-// trainnavi.js v1.16.4
+// trainnavi.js v1.16.5
+// 1.16.5: 車内放送の4言語対応（ユーザー要望）。英語開始フラグに加えて
+//        中国語開始（zhStartSec）・韓国語開始（koStartSec）フラグを持てる。
+//        1本物はフラグ位置で言語区間に分け、車掌画面の放送言語ON/OFFで
+//        鳴らす区間を選ぶ（順序は登録されたフラグ位置順。未設定の言語区間は
+//        無いものとして扱う）。言語別分割音声（audioJaUrl／audioEnUrl／
+//        audioZhUrl／audioKoUrl）もONの言語だけ順に再生する。
+//        地点放送（地点で自動再生）の方は従来どおり変更なし。
+// 1.16.4: 車内放送の英語開始フラグ（enStartSec）と、スポット追加時の時間カウント
 // 1.16.4: 車内放送の英語開始フラグ（enStartSec）と、スポット追加時の時間カウント
 //        停止バグ修正（ユーザー要望）。日英セット音声は物理分割せず、音声内の
 //        「ここからは英語」の位置（秒）を地点データに持たせる。車掌モードで
@@ -882,23 +890,36 @@
     const addedNow = () => condAddedTexts(scene);
     const added = addedNow();
     const addedParts = added.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
-    // 日英分割音声があれば日本語→（英語ONの時だけ）英語の順に続けて再生する。
-    // 未分割は従来の audioUrl 1本。enStartSec（英語開始フラグ、1.16.4）がある
-    // 1本物は、英語OFFならフラグ位置まで、日本語OFF・英語ONならフラグ位置から
-    // 再生する（物理分割はしない）。
-    const enStart = (typeof point.enStartSec === "number" && isFinite(point.enStartSec) && point.enStartSec > 0)
-      ? point.enStartSec : null;
-    const splitUrls = (point.audioJaUrl || point.audioEnUrl)
-      ? [point.audioJaUrl, nv.cond.langs.en ? point.audioEnUrl : null].filter(Boolean)
-      : null;
-    const urls = splitUrls || (point.audioUrl ? [point.audioUrl] : []);
-    // urls と同じ並びの再生範囲 {from, to}（ファイル内の秒。null は端まで）。
-    const ranges = urls.map((u, i) => {
-      if (splitUrls || !enStart) return { from: null, to: null };
-      if (!nv.cond.langs.en) return { from: null, to: enStart };
-      if (!nv.cond.langs.ja) return { from: enStart, to: null };
-      return { from: null, to: null };
-    });
+    // 言語別分割音声があれば、ONの言語だけ日本語→英語→中国語→韓国語の順に
+    // 続けて再生する（1.16.5）。未分割は audioUrl 1本で、言語開始フラグ
+    // （enStartSec／zhStartSec／koStartSec）の位置で言語区間に分け、
+    // ONの言語の区間だけ鳴らす（物理分割はしない）。フラグが1つも無ければ
+    // 従来どおり全再生。区間の並びはフラグ位置順。
+    const flagOf = v => (typeof v === "number" && isFinite(v) && v > 0) ? v : null;
+    const splitPlan = [["ja", point.audioJaUrl], ["en", point.audioEnUrl],
+                       ["zh", point.audioZhUrl], ["ko", point.audioKoUrl]]
+      .filter(([lang, u]) => u && nv.cond.langs[lang])
+      .map(([lang, u]) => ({ url: u, from: null, to: null }));
+    let plan;
+    if (splitPlan.length) {
+      plan = splitPlan;
+    } else if (point.audioUrl) {
+      const bounds = [{ lang: "ja", at: 0 },
+        { lang: "en", at: flagOf(point.enStartSec) },
+        { lang: "zh", at: flagOf(point.zhStartSec) },
+        { lang: "ko", at: flagOf(point.koStartSec) }]
+        .filter(b => b.at !== null).sort((a, b) => a.at - b.at);
+      plan = bounds.length <= 1
+        ? [{ url: point.audioUrl, from: null, to: null }]
+        : bounds
+            .map((b, i) => ({ url: point.audioUrl, lang: b.lang,
+                              from: b.at === 0 ? null : b.at,
+                              to: i + 1 < bounds.length ? bounds[i + 1].at : null }))
+            .filter(seg => nv.cond.langs[seg.lang]);
+      if (!plan.length) plan = [{ url: point.audioUrl, from: null, to: bounds[1].at }]; // 全言語OFFなら日本語部だけ
+    } else plan = [];
+    const urls = plan.map(x => x.url);
+    const ranges = plan.map(x => ({ from: x.from, to: x.to }));
     if (urls.length && nv.audio) {
       nv.cond.loading = true;
       try {
