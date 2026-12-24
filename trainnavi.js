@@ -1,4 +1,25 @@
-// trainnavi.js v1.16.17
+// trainnavi.js v1.16.18
+// 1.16.18: 登録音声の音量均等化（ユーザー要望）。ファイルごとに録音レベルが
+//        違うため、再生側でデコード済みバッファの再生区間を解析し、
+//        ゲート付きRMS（100msブロック、絶対ゲート-50dBFS・相対ゲート
+//        -10dB）が目標-16dBFSになるようゲインを掛ける。ゲインは
+//        -6〜+12dBに制限し、持ち上げた時のピークはソフトクリップ
+//        （WaveShaper）で受ける。車掌モード（本編・乗換・扉案内・
+//        スポット・追加スポット）と地点放送の自動再生の両方に適用。
+//        合成音声パーツ・端末音声には掛けない（短いパーツ単位で均すと
+//        自然な強弱が壊れるため）。音量スライダーは従来どおり掛け算。
+//        解析は先読み時に済ませ、結果はバッファ単位でキャッシュするので
+//        再生開始は遅れない。実測（登録音声19件）では中央値-15.5dBFS、
+//        東海道新幹線系だけ-27〜-31dBFSと離れていた。
+//        あわせて車掌モードのパーツ移行のつぎはぎ感対策（ユーザー報告:
+//        放送ファイルの末尾無音で扉開スポットへの拍を調整しているのに
+//        つぎはぎ感が出る）。従来は前後の無音を15ms残して全部削っていた
+//        ため、拍として入れた無音が消えて次パーツがすぐ始まっていた。
+//        車掌モードでは頭の無音を最大0.25秒・末尾の無音を最大0.8秒まで
+//        残し（それ以上は削る）、再生の頭40ms・末尾60msに短いフェードを
+//        入れてノイズフロアの段差を和らげる。残す量とフェード長は
+//        COND_HEAD_KEEP 等の定数で調整できる。地点放送の自動再生と
+//        フェーズ放送の無音の扱いは従来どおり。
 // 1.16.17: スポット放送カテゴリに「列車案内」「啓発案内等」を追加し4つに
 //        した（ユーザー指示）。並びは 到着・発車→列車案内→接続案内等→
 //        啓発案内等。内蔵スポットは遅延案内を列車案内へ、混雑案内を
@@ -881,7 +902,7 @@
     return items.reduce((sum, it) => {
       if (it.url) {
         const buf = nv.pointBufs && nv.pointBufs.get(pointAudioUrl(it.url));
-        return sum + (buf ? Math.max(1, trimInfo(buf).dur - ((it.from || 0) ? 0 : 0)) : 8);
+        return sum + (buf ? Math.max(1, condRange(buf, it.from, it.to).dur) : 8);
       }
       const len = (it.text || (it.tts || []).join("")).length;
       return sum + Math.max(2, len * 0.26 + (it.tts || []).length * PART_GAP);
@@ -1283,21 +1304,16 @@
           let buf = nv.pointBufs.get(url);
           if (!buf) { buf = await ttsDecode(await preloadPointAudio(it.url)); nv.pointBufs.set(url, buf); }
           it._buf = buf;
+          // 音量均等化の解析は先読みの間に済ませる（再生開始を遅らせない。1.16.18）
+          const range = condRange(buf, it.from, it.to);
+          it._normGain = normGain(buf, range.off, range.off + range.dur);
         }
         if (nv.audio.state !== "running") { try { await Promise.race([nv.audio.resume(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} }
       } catch (e) { /* 取れない音声はテキスト読み上げへ回す */ }
       nv.cond.loading = false;
       if (nv.cond.tok !== my) return;
     }
-    const durOf = it => {
-      if (it._buf) {
-        const tr = trimInfo(it._buf);
-        const from = Math.max(tr.off, it.from == null ? tr.off : it.from);
-        const to = Math.min(tr.off + tr.dur, it.to == null ? tr.off + tr.dur : it.to);
-        return { off: from, dur: Math.max(0, to - from) };
-      }
-      return null;
-    };
+    const durOf = it => it._buf ? condRange(it._buf, it.from, it.to) : null;
     // 総時間を実測に寄せる（音声は実長、読み上げは見積もり）
     const est = items.filter(condItemAllowed).reduce((sum, it) => {
       const d = durOf(it);
@@ -1322,14 +1338,13 @@
         if (d.dur <= 0.05) { next(); return; }
         const src = nv.audio.createBufferSource();
         src.buffer = it._buf;
-        if (nv.cond.volume !== 5) {
-          const g = nv.audio.createGain(); g.gain.value = nv.cond.volume / 5;
-          src.connect(g); g.connect(pipAudioTarget());
-        } else src.connect(pipAudioTarget());
+        // 音量均等化×音量スライダー＋移行フェード（1.16.18）
+        const startAt = nv.audio.currentTime + 0.03;
+        connectNormAudio(src, (it._normGain || 1) * nv.cond.volume / 5, startAt, d.dur);
         nv.cond.src = src;
         nv.speaking = true; nv.spokenAnything = true;
         src.onended = () => { if (nv.cond.src === src) nv.cond.src = null; next(); };
-        src.start(nv.audio.currentTime + 0.03, d.off, d.dur);
+        src.start(startAt, d.off, d.dur);
         return;
       }
       const parts = it.tts && it.tts.length ? it.tts
@@ -1635,6 +1650,126 @@
       if (i1 > i0) { const m = Math.round(sr * 0.015); i0 = Math.max(0, i0 - m); i1 = Math.min(d.length - 1, i1 + m); r = { off: i0 / sr, dur: (i1 - i0 + 1) / sr }; }
     } catch (e) {}
     trimMemo.set(buf, r); return r;
+  }
+  // 登録音声の音量均等化（1.16.18）。再生区間 [fromSec, toSec) の
+  // ゲート付きRMSを測り、目標-16dBFSへ寄せるゲイン（線形）を返す。
+  // 無音・間（ま）に引っ張られないよう、100msブロックのうち
+  // 絶対ゲート-50dBFS超え→その平均から-10dB以内のブロックだけで平均する
+  // （LUFSのゲーティングの簡易版。K特性フィルタは掛けていないので
+  // 完全なラウドネス均等化ではない）。ゲインは-6〜+12dBに制限する。
+  // 長い区間は間引き読みして解析を軽くする（RMSの推定精度はほぼ変わらない）。
+  const NORM_TARGET_DB = -16;
+  const normMemo = new WeakMap();
+  function normGain(buf, fromSec, toSec) {
+    try {
+      const key = fromSec.toFixed(2) + ":" + toSec.toFixed(2);
+      let m = normMemo.get(buf);
+      if (m && m.has(key)) return m.get(key);
+      const sr = buf.sampleRate, chs = Math.min(2, buf.numberOfChannels);
+      const i0 = Math.max(0, Math.floor(fromSec * sr));
+      const i1 = Math.min(buf.length, Math.ceil(toSec * sr));
+      const frames = i1 - i0;
+      let gain = 1;
+      if (frames > sr * 0.2) { // 0.2秒以下は測らずそのまま
+        const chans = [];
+        for (let c = 0; c < chs; c++) chans.push(buf.getChannelData(c));
+        const block = Math.max(1, Math.round(sr * 0.1));
+        const stride = frames > sr * 60 ? 4 : frames > sr * 20 ? 2 : 1;
+        const energies = [];
+        for (let b = i0; b + block <= i1; b += block) {
+          let s = 0, n = 0;
+          for (let i = b; i < b + block; i += stride) {
+            for (let c = 0; c < chs; c++) { const v = chans[c][i]; s += v * v; }
+            n++;
+          }
+          energies.push(s / (n * chs));
+        }
+        const absGate = 1e-5; // -50dBFS
+        const gated = energies.filter(e => e > absGate);
+        if (gated.length) {
+          const mean = gated.reduce((a, e) => a + e, 0) / gated.length;
+          const rel = gated.filter(e => e > mean * 0.1); // 相対ゲート-10dB
+          const mean2 = rel.reduce((a, e) => a + e, 0) / rel.length;
+          if (mean2 > 0) {
+            const db = NORM_TARGET_DB - 10 * Math.log10(mean2);
+            gain = Math.pow(10, Math.max(-6, Math.min(12, db)) / 20);
+          }
+        }
+      }
+      if (!m) { m = new Map(); normMemo.set(buf, m); }
+      m.set(key, gain);
+      return gain;
+    } catch (e) { return 1; }
+  }
+  // 車掌モードのパーツ移行（1.16.18）。拍として入れた無音を残す上限と、
+  // 移行時のフェード長。調整する時はここだけ変える。
+  const COND_HEAD_KEEP = 0.25; // 頭の無音を残す上限（秒）
+  const COND_TAIL_KEEP = 0.8;  // 末尾の無音を残す上限（秒）
+  const COND_FADE_IN = 0.04;   // 再生開始のフェードイン（秒）
+  const COND_FADE_OUT = 0.06;  // 再生終了のフェードアウト（秒）
+  const condRangeMemo = new WeakMap();
+  // 車掌モード項目の再生範囲。区間 [fromSec, toSec)（null はファイル端）の
+  // 内側で、頭・末尾の無音を COND_HEAD_KEEP / COND_TAIL_KEEP まで残して
+  // それ以上を削る。区間全体が無音なら dur 0。
+  function condRange(buf, fromSec, toSec) {
+    const key = (fromSec == null ? "" : fromSec.toFixed(2)) + ":" + (toSec == null ? "" : toSec.toFixed(2));
+    let m = condRangeMemo.get(buf);
+    if (m && m.has(key)) return m.get(key);
+    let r = { off: 0, dur: buf.duration };
+    try {
+      const sr = buf.sampleRate, d = buf.getChannelData(0), th = 0.015;
+      const i0 = Math.max(0, Math.floor((fromSec == null ? 0 : fromSec) * sr));
+      const i1 = Math.min(buf.length, Math.ceil((toSec == null ? buf.duration : toSec) * sr));
+      let a = i0, b = i1 - 1;
+      while (a < i1 && Math.abs(d[a]) < th) a++;
+      while (b > a && Math.abs(d[b]) < th) b--;
+      if (a >= i1 || b <= a) r = { off: i0 / sr, dur: 0 };
+      else {
+        const start = Math.max(i0, a - Math.round(sr * COND_HEAD_KEEP));
+        const end = Math.min(i1, b + 1 + Math.round(sr * COND_TAIL_KEEP));
+        r = { off: start / sr, dur: (end - start) / sr };
+      }
+    } catch (e) {}
+    if (!m) { m = new Map(); condRangeMemo.set(buf, m); }
+    m.set(key, r);
+    return r;
+  }
+  // 均等化ゲイン＋音量スライダーを掛けて出力へつなぐ。持ち上げた音声の
+  // ピークで硬くクリップしないよう、|x|>0.8 から滑らかに潰すソフトクリップを
+  // 挟む（通常レベルの音声はほぼ素通り）。startAt/dur を渡すと頭と末尾に
+  // 短いフェードを入れる（パーツ移行の段差対策。1.16.18）。
+  let normCurve = null;
+  function connectNormAudio(src, gainValue, startAt, dur) {
+    const ctx = nv.audio;
+    try {
+      if (!normCurve) {
+        // WaveShaper のカーブは入力-1..1の範囲しか表せないので、入力を
+        // 1/4に縮めてから通し、出力で4倍に戻す（実効±4まで滑らかに潰れる）
+        normCurve = new Float32Array(1024);
+        for (let i = 0; i < 1024; i++) {
+          const x = 4 * (i / 511.5 - 1);
+          const ax = Math.abs(x);
+          const y = ax <= 0.8 ? x : Math.sign(x) * (0.8 + 0.2 * Math.tanh((ax - 0.8) / 0.2));
+          normCurve[i] = y / 4;
+        }
+      }
+      const g = ctx.createGain();
+      const target = gainValue / 4;
+      if (startAt != null && dur > 0.2) {
+        const fi = Math.min(COND_FADE_IN, dur / 4), fo = Math.min(COND_FADE_OUT, dur / 4);
+        g.gain.setValueAtTime(0, startAt);
+        g.gain.linearRampToValueAtTime(target, startAt + fi);
+        g.gain.setValueAtTime(target, Math.max(startAt + fi, startAt + dur - fo));
+        g.gain.linearRampToValueAtTime(0, startAt + dur);
+      } else g.gain.value = target;
+      const sh = ctx.createWaveShaper();
+      sh.curve = normCurve; sh.oversample = "2x";
+      const post = ctx.createGain(); post.gain.value = 4;
+      src.connect(g); g.connect(sh); sh.connect(post); post.connect(pipAudioTarget());
+    } catch (e) {
+      const g = ctx.createGain(); g.gain.value = gainValue;
+      src.connect(g); g.connect(pipAudioTarget());
+    }
   }
   // デコード済みのパーツを、AudioContext の時刻で隙間なく予約して鳴らす
   function playParts(bufs, parts, gaps) {
@@ -2333,14 +2468,19 @@
   }
   // 地点放送専用の再生系統（1.14.8）。フェーズ放送（nv.curSrcs / nv.speaking / sayTok）には
   // 一切触れないので、フェーズ放送と重なって鳴る。フェーズ側の cancelSpeech でも止まらない。
-  function playPointBuffer(buf, label) {
+  function playPointBuffer(buf, label, norm) {
     try {
       const ctx = nv.audio, tr = trimInfo(buf), src = ctx.createBufferSource();
       src.buffer = buf;
-        if (nv.cond && nv.cond.playing && nv.cond.volume !== 5) {
-          const g = ctx.createGain(); g.gain.value = nv.cond.volume / 5;
-          src.connect(g); g.connect(pipAudioTarget());
-        } else src.connect(pipAudioTarget());
+      if (norm) {
+        // 登録音声は車掌モードと同じ音量均等化（1.16.18）。合成文の
+        // 読み上げバッファ（sayPointText）には掛けない。
+        const vol = (nv.cond && nv.cond.playing) ? nv.cond.volume / 5 : 1;
+        connectNormAudio(src, normGain(buf, tr.off, tr.off + tr.dur) * vol, ctx.currentTime + 0.03, tr.dur);
+      } else if (nv.cond && nv.cond.playing && nv.cond.volume !== 5) {
+        const g = ctx.createGain(); g.gain.value = nv.cond.volume / 5;
+        src.connect(g); g.connect(pipAudioTarget());
+      } else src.connect(pipAudioTarget());
       nv.pointSrc = src; nv.pointSpeaking = true; nv.spokenAnything = true;
       src.onended = () => { if (nv.pointSrc === src) { nv.pointSrc = null; nv.pointSpeaking = false; } };
       src.start(ctx.currentTime + 0.03, tr.off, tr.dur);
@@ -2376,7 +2516,7 @@
         if (nv.pointTok !== my) return;
         if (nv.audio.state !== "running") { try { await Promise.race([nv.audio.resume(), new Promise(r => setTimeout(r, 1500))]); } catch (e) {} }
         if (nv.pointTok !== my) return;
-        if (nv.audio.state === "running" && playPointBuffer(buf, p.text || "地点音声")) return;
+        if (nv.audio.state === "running" && playPointBuffer(buf, p.text || "地点音声", true)) return;
         nv.pointLog = "再生不可 audio=" + (nv.audio && nv.audio.state);
       } catch (e) { nv.pointLog = "取得/デコード失敗: " + (e && e.message); /* 読み上げ文へフォールバック */ }
       if (nv.pointTok !== my) return;
@@ -2708,5 +2848,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel, _normGain: normGain, _condRange: condRange };
 })();
