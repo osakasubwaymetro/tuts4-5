@@ -1,4 +1,8 @@
-// trainnavi.js v1.16.1
+// trainnavi.js v1.16.2
+// 1.16.2: 最終フェーズ「しょていていもく」パーツだけ、ユーザーが用意した自前音声に
+//        差し替え（ユーザー要望）。音声は地点放送と同じ Cloudflare KV（navi-audio/）に
+//        置き、合成サーバーや旧キャッシュより優先して読み込む。両数「n」は従来どおり
+//        合成音声。取得に失敗した時だけ従来の合成／端末音声へフォールバックする。
 // 1.16.1: 号車オフセットの二重適用を修正（ユーザー指摘）。判定距離 D は GPS 残り距離から
 //        （号車−1）×20m を引いた先頭基準の値なので、地点放送のしきい値は remainM そのまま。
 //        GPS 残り距離で見れば発火位置は remainM＋（号車−1）×20m（例 remainM=500:
@@ -954,6 +958,24 @@
   }
   const MID_GAPS = [0.3, 2]; // 最終フェーズ（両数未設定「停車」）の連呼の間（秒）。0.3→2→0.3…と交互に入れる
   const MID_GAPS_CARS = [PART_GAP, 0.3, PART_GAP, 2]; // 「しょていていもく」→「n」は PART_GAP、連呼の間は0.3→2の交互
+  // 自前音声に差し替えるパーツ（1.16.2）。地点放送と同じ Cloudflare KV（navi-audio/）の
+  // 公開URL。ここにあるパーツは合成サーバー・旧キャッシュより優先し、取得失敗時だけ
+  // 従来の合成／端末音声へフォールバックする。
+  const CUSTOM_PART_URLS = {
+    "しょていていもく": "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-audio/6652e72e0199e4c7.mp3",
+  };
+  const customPartJobs = new Map();
+  function customPartData(text) { // 自前音声の ArrayBuffer（失敗したら次回また試す）
+    const url = CUSTOM_PART_URLS[text];
+    if (!url) return Promise.resolve(null);
+    if (!customPartJobs.has(text)) {
+      customPartJobs.set(text, fetch(url).then(r => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.arrayBuffer();
+      }).catch(e => { customPartJobs.delete(text); throw e; }));
+    }
+    return customPartJobs.get(text);
+  }
   const partsText = parts => { // 端末の音声に切り替える時の読み（連呼は2回分だけ）
     if (parts.length > 4 && parts.every((p, i) => p === parts[i % 2])) return parts.slice(0, 4).join("、") + "。";
     return parts.join("、") + "。";
@@ -1013,6 +1035,9 @@
       const bufs = [];
       for (const t of parts) {
         let buf = tts.mem.get(t);
+        if (!buf && CUSTOM_PART_URLS[t]) { // 自前音声を旧キャッシュより優先（1.16.2）
+          try { buf = await ttsDecode(await customPartData(t)); tts.mem.set(t, buf); } catch (e) { buf = null; }
+        }
         if (!buf) {
           const ab = await ttsCacheGet(t);
           if (ab) { try { buf = await ttsDecode(ab); tts.mem.set(t, buf); } catch (e) { buf = null; } }
@@ -1031,7 +1056,8 @@
     if (!Array.isArray(parts)) parts = [String(parts)];
     if (!parts.length) return;
     // 合成音声API: パーツが全部デコード済みならすぐ再生。足りない・AudioContext が止まっている時は saySynthSlow（キャッシュから読んで再生を試みる）
-    if (ttsEnabled() && nv.audio) {
+    // 自前音声パーツを含む時は、合成サーバー未設定でも読み込みを試みる（1.16.2）
+    if (nv.audio && (ttsEnabled() || parts.some(t => CUSTOM_PART_URLS[t]))) {
       const bufs = parts.map(t => tts.mem.get(t));
       if (bufs.every(Boolean) && nv.audio.state === "running" && playParts(bufs, parts, gaps)) { nv.sayTok = (nv.sayTok || 0) + 1; return; }
       saySynthSlow(parts, gaps);
@@ -1155,7 +1181,11 @@
         if (!ttsEnabled() || !nv.stops || nv.token !== myTok) break;
         const text = ttsWanted().find(t => !tts.mem.has(t) && !(tts.fail.get(t) > Date.now()) && !(tts.have.has(t) && !nv.audio));
         if (!text) break;
-        let ab = await ttsCacheGet(text);
+        let ab = null;
+        if (CUSTOM_PART_URLS[text]) { // 自前音声を優先。失敗したら下の合成へフォールバック（1.16.2）
+          try { ab = await customPartData(text); tts.have.add(text); } catch (e) { ab = null; }
+        }
+        if (!ab) ab = await ttsCacheGet(text);
         if (ab) tts.have.add(text);
         if (!ab) {
           if (!tts.ready) break; // APIがまだ起きていない
@@ -1196,7 +1226,11 @@
       for (const text of list) {
         if (nv.token !== myTok || nv.preloadAbort || !nv.stops) return { aborted: true, done, total: list.length, failed };
         if (!tts.mem.has(text)) {
-          let ab = await ttsCacheGet(text);
+          let ab = null;
+          if (CUSTOM_PART_URLS[text]) { // 自前音声を優先（サーバー待ちなし）。失敗したら下へ（1.16.2）
+            try { ab = await customPartData(text); } catch (e) { ab = null; }
+          }
+          if (!ab) ab = await ttsCacheGet(text);
           if (!ab) {
             let waited = 0;
             while (!tts.ready && waited < 120000) {
@@ -1987,6 +2021,10 @@
     clearInterval(nv.flashTimer); nv.flashTimer = setInterval(() => { nv.flash = !nv.flash; const o = document.getElementById("tnOverlay"); if (o) o.classList.toggle("flash", nv.flash && (o.classList.contains("brake") || o.classList.contains("platform"))); if (nv.pipOn) { if (nv.view && nv.view.mode.startsWith("brake")) nv.view.mode = nv.flash ? "brakeB" : "brakeA"; drawPip(); } }, 500);
     document.getElementById("tnOverlay").classList.add("show");
     unlockAudio();
+    // 自前音声パーツは開始時に先読みしておく（合成サーバーの状態に依らない。1.16.2）
+    Object.keys(CUSTOM_PART_URLS).forEach(t => {
+      if (!tts.mem.has(t)) customPartData(t).then(ab => ttsDecode(ab)).then(buf => tts.mem.set(t, buf)).catch(() => {});
+    });
     nv.curK = 0; nv.startK = startFloor(); ttsStart(); renderBtns();
     clearInterval(nv.timer); nv.timer = null;
     showStart();
