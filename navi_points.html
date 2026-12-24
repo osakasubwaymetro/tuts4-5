@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.1 -->
+<!-- version: 1.3.2 -->
+<!-- 1.3.2: 車内放送の追加・英語開始フラグ（enStartSec）設定は車内放送ページ
+     （navi_conductor.html）に分けた（ユーザー要望。UIは共通）。このページは
+     地点で自動再生する地点放送用。編集時に enStartSec／audioJaUrl／
+     audioEnUrl を消さないよう、既存値をそのまま保持して保存する。 -->
 <!-- 1.3.1: 次駅の座標候補が100km以上離れている時は、同名の遠方駅を掴んだとみなして
      残り距離を未計算（null）にする（以前は巨大な remainM が入り、Worker の検証
      bad_remain で保存全体が失敗した。Worker 1.8.1 でも範囲外は null 化して警告を
@@ -67,6 +71,11 @@ tr.editing td{background:rgba(230,126,34,.14)}
 </head>
 <body>
 <main id="app">
+<div class="card">
+  <h2>地点放送（地点で自動再生）</h2>
+  <div class="mut">マップで打った地点を列車が通った時に自動で鳴る放送の登録ページです。車掌モードで鳴らす車内放送（発車後／到着前）の追加と、英語開始フラグ（ここからは英語）の設定は <a href="navi_conductor.html">車内放送ページ</a> で行います。データは共通（navi-points.json）です。</div>
+</div>
+
 <div class="card">
   <h2>1. 接続</h2>
   <div class="row">
@@ -376,7 +385,7 @@ function renderList() {
       <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap">${(p.audioUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button> ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
@@ -561,12 +570,17 @@ $("btnAdd").onclick = async () => {
       }
     } else note = "次駅の座標が取れなかったので、残り距離は再生側で計算します";
   } catch (e) { note = "次駅の座標取得に失敗（残り距離は再生側で計算します）"; }
+  const prev = editingId ? points.find(x => x.id === editingId) : null;
   const p = {
     id: editingId || ("p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)),
     company, route, fromStation, toStation,
     lat: Math.round(pin.lat * 1e6) / 1e6, lon: Math.round(pin.lon * 1e6) / 1e6,
     remainM, text, audioUrl, enabled: $("fEnabled").checked,
     ...(types.length ? { types } : {}), ...(bounds.length ? { bounds } : {}),
+    // 英語開始フラグ・日英分割音声は車内放送ページ側の設定。ここで編集しても消さない（1.3.2）
+    ...(prev && prev.enStartSec ? { enStartSec: prev.enStartSec } : {}),
+    ...(prev && prev.audioJaUrl ? { audioJaUrl: prev.audioJaUrl } : {}),
+    ...(prev && prev.audioEnUrl ? { audioEnUrl: prev.audioEnUrl } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
@@ -616,6 +630,7 @@ $("btnSave").onclick = async () => {
       bad_latlon: "地点の座標が不正", bad_remain: "残り距離が範囲外",
       no_audio: "読み上げ文も音声ファイルも無い", bad_audio_url: "音声URLが不正",
       remain_cleared: "残り距離が範囲外だったので未計算にして保存（再生側で計算）",
+      enstart_cleared: "英語開始位置が範囲外だったのでフラグを外して保存",
     };
     const fmtDetail = x => {
       const p = points[x.index] || x;

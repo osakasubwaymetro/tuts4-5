@@ -1,4 +1,16 @@
-// trainnavi.js v1.16.3
+// trainnavi.js v1.16.4
+// 1.16.4: 車内放送の英語開始フラグ（enStartSec）と、スポット追加時の時間カウント
+//        停止バグ修正（ユーザー要望）。日英セット音声は物理分割せず、音声内の
+//        「ここからは英語」の位置（秒）を地点データに持たせる。車掌モードで
+//        英語OFFならフラグ位置で止め、英語ONなら最後まで再生する。日本語OFF・
+//        英語ONならフラグ位置から再生する。フラグ未設定は従来どおり全再生。
+//        登録・フラグ設定は車内放送ページ（navi_conductor.html）で行い、
+//        地点放送ページ（navi_points.html）とは分ける（UIは共通のまま）。
+//        バグ修正: 再生中に「スポット放送を追加」を押すと画面が spot になり、
+//        タイマーが「play/spotplay 以外」で自分を止めて経過時間が止まっていた。
+//        spot（追加選択中）でもタイマーを回し続けるようにし、選択画面から
+//        戻った時にもタイマーを再開する。再生中に追加したスポットも、
+//        地点音源の後に続けて再生し、合計時間にも足す。
 // 1.16.3: 車掌モードの基本放送の音源に地点放送を使う（ユーザー要望）。その走行区間で
 //        自列車に適用できる地点放送（会社・路線・区間・種別／行先条件が一致）が
 //        2個以上あったら、手前（remainM が大きい方）を発車後放送、後方（remainM が
@@ -865,13 +877,28 @@
   // それも無ければ従来の合成文へフォールバックする。
   async function condPlayPoint(scene, script, my) {
     const point = script.point;
-    const added = condAddedTexts(scene);
+    // 追加スポットは再生開始時点のものではなく、地点音源が終わった時点で
+    // 読み直す（再生中に「スポット放送を追加」した分も続けて鳴らす。1.16.4）。
+    const addedNow = () => condAddedTexts(scene);
+    const added = addedNow();
     const addedParts = added.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
     // 日英分割音声があれば日本語→（英語ONの時だけ）英語の順に続けて再生する。
-    // 未分割は従来の audioUrl 1本。
-    const urls = (point.audioJaUrl || point.audioEnUrl)
+    // 未分割は従来の audioUrl 1本。enStartSec（英語開始フラグ、1.16.4）がある
+    // 1本物は、英語OFFならフラグ位置まで、日本語OFF・英語ONならフラグ位置から
+    // 再生する（物理分割はしない）。
+    const enStart = (typeof point.enStartSec === "number" && isFinite(point.enStartSec) && point.enStartSec > 0)
+      ? point.enStartSec : null;
+    const splitUrls = (point.audioJaUrl || point.audioEnUrl)
       ? [point.audioJaUrl, nv.cond.langs.en ? point.audioEnUrl : null].filter(Boolean)
-      : (point.audioUrl ? [point.audioUrl] : []);
+      : null;
+    const urls = splitUrls || (point.audioUrl ? [point.audioUrl] : []);
+    // urls と同じ並びの再生範囲 {from, to}（ファイル内の秒。null は端まで）。
+    const ranges = urls.map((u, i) => {
+      if (splitUrls || !enStart) return { from: null, to: null };
+      if (!nv.cond.langs.en) return { from: null, to: enStart };
+      if (!nv.cond.langs.ja) return { from: enStart, to: null };
+      return { from: null, to: null };
+    });
     if (urls.length && nv.audio) {
       nv.cond.loading = true;
       try {
@@ -888,7 +915,13 @@
         if (nv.audio.state === "running") {
           nv.cond.loading = false;
           nv.speaking = true; nv.spokenAnything = true;
-          const totalDur = bufs.reduce((s, b) => s + trimInfo(b).dur, 0);
+          const segOf = i => { // i 番目の音源の実際に鳴らす範囲（無音トリミング＋英語フラグ）
+            const tr = trimInfo(bufs[i]), r = ranges[i] || {};
+            const from = Math.max(tr.off, r.from == null ? tr.off : r.from);
+            const to = Math.min(tr.off + tr.dur, r.to == null ? tr.off + tr.dur : r.to);
+            return { off: from, dur: Math.max(0, to - from) };
+          };
+          const totalDur = bufs.reduce((s, b, i) => s + segOf(i).dur, 0);
           nv.cond.total = Math.max(1, Math.round(totalDur + (added.length ? condEstimate({ ja: added, en: [] }) : 0)));
           const t = document.getElementById("taTime");
           if (t) t.textContent = condFmtTime(nv.cond.elapsed) + " / " + condFmtTime(nv.cond.total);
@@ -896,13 +929,17 @@
             if (nv.cond.tok !== my) return;
             if (i >= bufs.length) {
               nv.cond.src = null; nv.speaking = false;
-              if (addedParts.length) {
-                nv.cond.total = nv.cond.elapsed + condEstimate({ ja: added, en: [] });
-                say(addedParts);
+              const freshAdded = addedNow(); // 再生中に追加された分も含める（1.16.4）
+              const freshParts = freshAdded.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
+              if (freshParts.length) {
+                nv.cond.total = nv.cond.elapsed + condEstimate({ ja: freshAdded, en: [] });
+                say(freshParts);
               } else condFinish();
               return;
             }
-            const tr = trimInfo(bufs[i]), src = nv.audio.createBufferSource();
+            const tr = segOf(i);
+            if (tr.dur <= 0.05) { playAt(i + 1); return; } // フラグで全部切れた区間は飛ばす
+            const src = nv.audio.createBufferSource();
             src.buffer = bufs[i];
             if (nv.cond.volume !== 5) {
               const g = nv.audio.createGain(); g.gain.value = nv.cond.volume / 5;
@@ -941,7 +978,11 @@
   function condStartTimer() {
     clearInterval(nv.cond.timer);
     nv.cond.timer = setInterval(() => {
-      if (!nv.cond.on || (nv.cond.screen !== "play" && nv.cond.screen !== "spotplay")) { clearInterval(nv.cond.timer); return; }
+      // スポット追加の選択画面（spot＋spotFrom=add）でも再生は続いているので
+      // タイマーを止めない（1.16.4。以前はここで止まって時間カウントが凍っていた）。
+      const onPlayScreen = nv.cond.screen === "play" || nv.cond.screen === "spotplay" ||
+        (nv.cond.screen === "spot" && nv.cond.spotFrom === "add");
+      if (!nv.cond.on || !onPlayScreen) { clearInterval(nv.cond.timer); return; }
       if (nv.cond.playing && !nv.cond.paused) {
         nv.cond.elapsed += 0.25;
         const t = document.getElementById("taTime");
@@ -999,17 +1040,28 @@
     else if (act === "spotmain") { nv.cond.spotFrom = "main"; nv.cond.screen = "spot"; rerender(); }
     else if (act === "addspot") { nv.cond.spotFrom = "add"; nv.cond.screen = "spot"; rerender(); }
     else if (act === "spottab") { nv.cond.spotTab = v; rerender(); }
-    else if (act === "spotclose") { if (e.target === t) { nv.cond.screen = nv.cond.spotFrom === "add" ? "play" : "list"; rerender(); } }
+    else if (act === "spotclose") { if (e.target === t) { nv.cond.screen = nv.cond.spotFrom === "add" ? "play" : "list"; if (nv.cond.screen === "play" && nv.cond.playing) condStartTimer(); rerender(); } }
     else if (act === "spotpick") {
       if (nv.cond.spotFrom === "add" && nv.cond.sel) {
         const added = nv.cond.added[nv.cond.sel] || (nv.cond.added[nv.cond.sel] = []);
-        if (added.length < 2 && !added.includes(v)) added.push(v);
-        nv.cond.screen = "play"; rerender();
+        if (added.length < 2 && !added.includes(v)) {
+          added.push(v);
+          // 再生中に追加したら合計時間にも足す（1.16.4）
+          const sp = COND_SPOTS.find(x => x.id === v);
+          if (sp && nv.cond.playing) nv.cond.total += condEstimate({ ja: [sp.text], en: [] });
+        }
+        nv.cond.screen = "play";
+        if (nv.cond.playing) condStartTimer(); // 選択画面から戻ったらタイマー再開（1.16.4）
+        rerender();
       } else condOpenSpot(v);
     }
     else if (act === "delspot") {
       const added = nv.cond.added[nv.cond.sel] || [];
-      nv.cond.added[nv.cond.sel] = added.filter(x => x !== v); rerender();
+      nv.cond.added[nv.cond.sel] = added.filter(x => x !== v);
+      const sp = COND_SPOTS.find(x => x.id === v);
+      if (sp && nv.cond.playing && added.includes(v))
+        nv.cond.total = Math.max(nv.cond.elapsed + 1, nv.cond.total - condEstimate({ ja: [sp.text], en: [] }));
+      rerender();
     }
     else if (act === "pause") {
       if (!nv.cond.playing) { condSpeakCurrent(); return; }
