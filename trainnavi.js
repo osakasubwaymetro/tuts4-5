@@ -1,4 +1,6 @@
-// trainnavi.js v1.16.5
+// trainnavi.js v1.16.6
+// 1.16.6: 車内放送音源を別Cloudflareアカウント（navi-audio Worker）へ移行。
+//        しょていていもく自前音声URLも新ホストへ切り替え。
 // 1.16.5: 車内放送の4言語対応（ユーザー要望）。英語開始フラグに加えて
 //        中国語開始（zhStartSec）・韓国語開始（koStartSec）フラグを持てる。
 //        1本物はフラグ位置で言語区間に分け、車掌画面の放送言語ON/OFFで
@@ -1178,7 +1180,7 @@
   // 公開URL。ここにあるパーツは合成サーバー・旧キャッシュより優先し、取得失敗時だけ
   // 従来の合成／端末音声へフォールバックする。
   const CUSTOM_PART_URLS = {
-    "しょていていもく": "https://tuts4-gen.osakasubwaymetro.workers.dev/navi-audio/6652e72e0199e4c7.mp3",
+    "しょていていもく": "https://navi-audio.tuts4-navi.workers.dev/navi-audio/6652e72e0199e4c7.mp3",
   };
   const customPartJobs = new Map();
   function customPartData(text) { // 自前音声の ArrayBuffer（失敗したら次回また試す）

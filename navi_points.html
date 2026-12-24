@@ -4,7 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.3 -->
+<!-- version: 1.3.4 -->
+<!-- 1.3.4: 音声アップロード先を別Cloudflareアカウントの navi-audio Worker
+     （https://navi-audio.tuts4-navi.workers.dev）へ切り替え。地点データ保存先は従来Workerのまま。 -->
 <!-- 1.3.3: 車内放送の4言語化に合わせ、編集時に zhStartSec／koStartSec／
      audioZhUrl／audioKoUrl も消さず保持するだけ（地点放送のUI・動作は不変）。 -->
 <!-- 1.3.2: 車内放送の追加・英語開始フラグ（enStartSec）設定は車内放送ページ
@@ -152,6 +154,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
 <script>
 "use strict";
 const WORKER_URL = "https://tuts4-gen.osakasubwaymetro.workers.dev";
+const AUDIO_WORKER_URL = "https://navi-audio.tuts4-navi.workers.dev";
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const keyLoad = () => { try { return localStorage.getItem("gen_key") || ""; } catch (e) { return ""; } };
@@ -457,7 +460,7 @@ async function uploadAudioFile() {
   if (f.size > 8 * 1024 * 1024) throw new Error("音声ファイルは8MBまでです");
   if (!$("key").value) throw new Error("合言葉を入れてください（アップロードに必要です）");
   keySave($("key").value);
-  const r = await fetch(WORKER_URL + "/api/navi-audio", {
+  const r = await fetch(AUDIO_WORKER_URL + "/api/navi-audio", {
     method: "POST",
     headers: {
       "Content-Type": f.type || "application/octet-stream",
