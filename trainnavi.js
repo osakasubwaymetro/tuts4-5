@@ -1,4 +1,12 @@
-// trainnavi.js v1.16.6
+// trainnavi.js v1.16.7
+// 1.16.7: 車内放送の言語別音声＋言語別テキスト表示（ユーザー要望）。
+//        日本語・英語・中国語・韓国語の音声をそれぞれ自由に追加でき
+//        （navi_conductor.html 1.2.0）、言語別音声がある言語はセット音声の
+//        その言語区間より優先して鳴らす（無い言語はセット音声のフラグ区間で
+//        補う）。各言語のテキスト（textJa／textEn／textZh／textKo）が
+//        登録されていれば、再生画面に言語ごとの内容を並べ、再生中の言語を
+//        ハイライトする（分割音声は再生中のファイル、フラグ方式は再生中の
+//        区間に対応）。追加スポット放送の再生中はその内容を表示する。
 // 1.16.6: 車内放送音源を別Cloudflareアカウント（navi-audio Worker）へ移行。
 //        しょていていもく自前音声URLも新ホストへ切り替え。
 // 1.16.5: 車内放送の4言語対応（ユーザー要望）。英語開始フラグに加えて
@@ -338,6 +346,9 @@
       #tnCond .ta-bars i { width:64px; height:14px; background:#e67e5a; display:block; }
       #tnCond .ta-script { margin:14px 4px 8px; font-size:clamp(13px,2.2vw,19px); line-height:1.7; min-height:3.4em; }
       #tnCond .ta-script .en { color:#334; }
+      #tnCond .ta-script .langrow { white-space:pre-wrap; border-radius:6px; padding:2px 8px; margin:2px -8px; opacity:.55; }
+      #tnCond .ta-script .langrow.now { opacity:1; background:#fff; box-shadow:inset 0 0 0 2px #e67e5a; font-weight:bold; }
+      #tnCond .ta-script .langrow .lbl { color:#b25b00; font-size:.82em; margin-right:.5em; }
       #tnCond .ta-time { text-align:center; font-size:clamp(13px,2.2vw,19px); margin:18px 0 8px; font-variant-numeric:tabular-nums; }
       #tnCond .ta-pause-row { display:flex; justify-content:center; gap:56px; }
       #tnCond .ta-pause-wrap { text-align:center; font-size:12px; color:#333; }
@@ -548,7 +559,7 @@
       method: "auto", transfer: true, langs: { ja: true, en: true, zh: false, ko: false },
       doors: {}, added: {}, done: new Set(), volume: 5, bright: 1, volOpen: false,
       playing: false, paused: false, repeat: false, elapsed: 0, total: 0, timer: null,
-      src: null, tok: 0, loading: false,
+      src: null, tok: 0, loading: false, nowLang: null, nowText: "",
       sig: "", scenesFor: null, scenes: null, curIdx: -1 };
   }
   nv.cond = condInit();
@@ -652,12 +663,15 @@
   function condScript(scene, ignorePoint) {
     const point = ignorePoint ? null : condPointForScene(scene);
     if (point) { // 地点放送の音源を使う場面（1.16.3）。扉開・乗り換え・言語選択は基本放送に適用しない
-      const ja = [point.text || "地点放送の音声を再生します。"];
+      const ja = [point.text || point.textJa || "地点放送の音声を再生します。"];
       (nv.cond.added[scene.id] || []).forEach(id => {
         const sp = COND_SPOTS.find(x => x.id === id);
         if (sp) ja.push(sp.text);
       });
-      return { ja, en: [], point };
+      // 言語別テキスト（1.16.7）。再生画面で言語ごとに並べて表示する
+      const texts = { ja: point.textJa || point.text || "", en: point.textEn || "",
+                      zh: point.textZh || "", ko: point.textKo || "" };
+      return { ja, en: [], point, texts };
     }
     const type = (nv.meta && nv.meta.type) || "普通";
     const bound = (nv.meta && nv.meta.bound) || (nv.ev.length ? nv.ev[nv.ev.length - 1].name : "");
@@ -797,6 +811,21 @@
       ${condVolOverlayHtml()}
     </div>`;
   }
+  // 再生中の言語・内容を再生画面に反映する（1.16.7）。再描画を待たず直接書き換える
+  function condShowNow(lang, text) {
+    if (!nv.cond) return;
+    nv.cond.nowLang = lang || null;
+    nv.cond.nowText = text || "";
+    document.querySelectorAll("#taScript .langrow").forEach(row => {
+      row.classList.toggle("now", !!lang && row.dataset.lang === lang);
+    });
+    const spot = document.getElementById("taNowSpot");
+    if (spot) {
+      spot.style.display = text ? "" : "none";
+      spot.innerHTML = text ? `<span class="lbl">追加</span>${esc(text)}` : "";
+      spot.classList.toggle("now", !!text);
+    }
+  }
   function condPlayHtml() {
     const isSpot = nv.cond.screen === "spotplay";
     const scene = isSpot ? null : condSceneById(nv.cond.sel);
@@ -836,9 +865,13 @@
           <div class="ta-langlbl">放送言語</div>
           <div class="ta-bars">${bars}</div>
         </div>
-        <div class="ta-script">
-          ${nv.cond.langs.ja ? `<div>日：${esc(script.ja.join(""))}</div>` : ""}
-          ${nv.cond.langs.en && script.en.length ? `<div class="en">英：${esc(script.en.join(" "))}</div>` : ""}
+        <div class="ta-script" id="taScript">
+          ${script.texts && COND_LANGS.some(([k]) => script.texts[k])
+            ? COND_LANGS.filter(([k]) => script.texts[k]).map(([k, label]) =>
+                `<div class="langrow${nv.cond.nowLang === k ? " now" : ""}" data-lang="${k}"><span class="lbl">${label}</span>${esc(script.texts[k])}</div>`).join("")
+            : `${nv.cond.langs.ja ? `<div>日：${esc(script.ja.join(""))}</div>` : ""}
+               ${nv.cond.langs.en && script.en.length ? `<div class="en">英：${esc(script.en.join(" "))}</div>` : ""}`}
+          <div class="langrow" id="taNowSpot" style="display:none"></div>
         </div>
         <div class="ta-time" id="taTime">${condFmtTime(nv.cond.elapsed)} / ${condFmtTime(nv.cond.total)}</div>
         <div class="ta-pause-row">${pauseBtn}${repeatBtn}</div>
@@ -861,7 +894,7 @@
     const cur = condCurrentIdx(loc, phase);
     const sig = JSON.stringify([nv.cond.screen, nv.cond.sel, nv.cond.spotSel, nv.cond.spotFrom, nv.cond.spotTab,
       nv.cond.method, nv.cond.transfer, nv.cond.langs, nv.cond.doors, nv.cond.added, [...nv.cond.done],
-      nv.cond.volume, nv.cond.volOpen, nv.cond.paused, nv.cond.repeat, cur, condAutoIdx(loc, phase), nv.ev.length, nv.pointSig]);
+      nv.cond.volume, nv.cond.volOpen, nv.cond.paused, nv.cond.repeat, cur, condAutoIdx(loc, phase), nv.ev.length, nv.pointSig, nv.cond.nowLang, nv.cond.nowText]);
     if (sig === nv.cond.sig) return;
     nv.cond.sig = sig;
     const prevScroll = (() => { const l = document.getElementById("taList"); return l ? l.scrollTop : null; })();
@@ -898,28 +931,33 @@
     // ONの言語の区間だけ鳴らす（物理分割はしない）。フラグが1つも無ければ
     // 従来どおり全再生。区間の並びはフラグ位置順。
     const flagOf = v => (typeof v === "number" && isFinite(v) && v > 0) ? v : null;
-    const splitPlan = [["ja", point.audioJaUrl], ["en", point.audioEnUrl],
-                       ["zh", point.audioZhUrl], ["ko", point.audioKoUrl]]
-      .filter(([lang, u]) => u && nv.cond.langs[lang])
-      .map(([lang, u]) => ({ url: u, from: null, to: null }));
-    let plan;
-    if (splitPlan.length) {
-      plan = splitPlan;
-    } else if (point.audioUrl) {
-      const bounds = [{ lang: "ja", at: 0 },
-        { lang: "en", at: flagOf(point.enStartSec) },
-        { lang: "zh", at: flagOf(point.zhStartSec) },
-        { lang: "ko", at: flagOf(point.koStartSec) }]
-        .filter(b => b.at !== null).sort((a, b) => a.at - b.at);
-      plan = bounds.length <= 1
-        ? [{ url: point.audioUrl, from: null, to: null }]
-        : bounds
-            .map((b, i) => ({ url: point.audioUrl, lang: b.lang,
-                              from: b.at === 0 ? null : b.at,
-                              to: i + 1 < bounds.length ? bounds[i + 1].at : null }))
-            .filter(seg => nv.cond.langs[seg.lang]);
-      if (!plan.length) plan = [{ url: point.audioUrl, from: null, to: bounds[1].at }]; // 全言語OFFなら日本語部だけ
-    } else plan = [];
+    // 言語別音声（1.16.7）: 登録のある言語はそちらを優先し、無い言語は
+    // セット音声（audioUrl）のフラグ区間で補う。並びは日本語→英語→中国語→
+    // 韓国語（セット音声の区間だけはフラグ位置順を保つため、言語順に並べ直す）。
+    const splitUrl = { ja: point.audioJaUrl, en: point.audioEnUrl,
+                       zh: point.audioZhUrl, ko: point.audioKoUrl };
+    const bounds = [{ lang: "ja", at: 0 },
+      { lang: "en", at: flagOf(point.enStartSec) },
+      { lang: "zh", at: flagOf(point.zhStartSec) },
+      { lang: "ko", at: flagOf(point.koStartSec) }]
+      .filter(b => b.at !== null).sort((a, b) => a.at - b.at);
+    const segOfLang = lang => { // セット音声内のその言語の区間（無ければ null）
+      if (!point.audioUrl) return null;
+      if (bounds.length <= 1) return lang === "ja" ? { url: point.audioUrl, lang, from: null, to: null } : null;
+      const i = bounds.findIndex(b => b.lang === lang);
+      if (i < 0) return null;
+      return { url: point.audioUrl, lang,
+               from: bounds[i].at === 0 ? null : bounds[i].at,
+               to: i + 1 < bounds.length ? bounds[i + 1].at : null };
+    };
+    let plan = COND_LANGS.map(([lang]) => {
+      if (!nv.cond.langs[lang]) return null;
+      if (splitUrl[lang]) return { url: splitUrl[lang], lang, from: null, to: null };
+      return segOfLang(lang);
+    }).filter(Boolean);
+    if (!plan.length) { // 全言語OFF（またはONの言語に音源なし）は日本語部だけ
+      plan = [splitUrl.ja ? { url: splitUrl.ja, lang: "ja", from: null, to: null } : segOfLang("ja")].filter(Boolean);
+    }
     const urls = plan.map(x => x.url);
     const ranges = plan.map(x => ({ from: x.from, to: x.to }));
     if (urls.length && nv.audio) {
@@ -954,6 +992,7 @@
               nv.cond.src = null; nv.speaking = false;
               const freshAdded = addedNow(); // 再生中に追加された分も含める（1.16.4）
               const freshParts = freshAdded.flatMap(t => t.split(/(?<=。)/).filter(Boolean));
+              condShowNow(null, freshParts.length ? freshAdded.join("") : "");
               if (freshParts.length) {
                 nv.cond.total = nv.cond.elapsed + condEstimate({ ja: freshAdded, en: [] });
                 say(freshParts);
@@ -969,6 +1008,7 @@
               src.connect(g); g.connect(pipAudioTarget());
             } else src.connect(pipAudioTarget());
             nv.cond.src = src;
+            condShowNow(plan[i] && plan[i].lang, ""); // 再生中の言語テキストをハイライト（1.16.7）
             src.onended = () => playAt(i + 1);
             src.start(nv.audio.currentTime + 0.03, tr.off, tr.dur);
           };
@@ -979,7 +1019,11 @@
       if (nv.cond.tok !== my) return;
       nv.cond.loading = false;
     }
-    if (point.text) { say([point.text, ...addedParts]); return; }
+    if (point.text || point.textJa) {
+      condShowNow("ja", added.length ? added.join("") : "");
+      say([point.text || point.textJa, ...addedParts]);
+      return;
+    }
     say(condParts(condScript(scene, true)));
   }
   function condSpeakCurrent() {
@@ -1016,6 +1060,7 @@
     }, 250);
   }
   function condFinish() {
+    condShowNow(null, "");
     if (nv.cond.screen === "spotplay" && nv.cond.repeat) { condSpeakCurrent(); return; }
     if (nv.cond.screen === "play" && nv.cond.sel) nv.cond.done.add(nv.cond.sel);
     condStopPlayback(false);
@@ -1025,6 +1070,7 @@
   function condStopPlayback(stopAudio) {
     clearInterval(nv.cond.timer); nv.cond.timer = null;
     nv.cond.playing = false; nv.cond.paused = false; nv.cond.repeat = false;
+    nv.cond.nowLang = null; nv.cond.nowText = "";
     nv.cond.tok = (nv.cond.tok || 0) + 1; nv.cond.loading = false;
     if (nv.cond.src) { try { nv.cond.src.onended = null; nv.cond.src.stop(); } catch (e) {} nv.cond.src = null; }
     if (stopAudio) { cancelSpeech(); nv.speaking = false; }
@@ -1035,6 +1081,7 @@
     const scene = condSceneById(id);
     if (!scene) return;
     nv.cond.sel = id; nv.cond.spotSel = null; nv.cond.screen = "play";
+    nv.cond.nowLang = null; nv.cond.nowText = "";
     nv.cond.elapsed = 0; nv.cond.total = condEstimate(condScript(scene));
     nv.cond.playing = false; nv.cond.paused = nv.cond.method !== "auto";
     nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase);
@@ -1841,7 +1888,7 @@
       const d = await r.json();
       if (nv.token !== token || !nv.stops) return;
       const next = (Array.isArray(d.points) ? d.points : [])
-        .filter(p => p && p.enabled !== false && (p.text || p.audioUrl || p.audioJaUrl || p.audioEnUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
+        .filter(p => p && p.enabled !== false && (p.text || p.textJa || p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
       const sig = JSON.stringify(next);
       const changed = sig !== nv.pointSig;
       // 初回読み込み後に初めて現れたポイントは「新規」として扱う（通過直後でも鳴らせるように）
@@ -1861,7 +1908,7 @@
         return [{ key: x.key, k: x.k, p, thr }];
       });
       if (changed || manual) nv.pointLog = `再読込 ${next.length}件` + (fresh.length ? `（新規${fresh.length}件）` : "");
-      next.forEach(p => { [p.audioUrl, p.audioJaUrl, p.audioEnUrl].forEach(u => { if (u) preloadPointAudio(u); }); }); // 新規音声も先読み
+      next.forEach(p => { [p.audioUrl, p.audioJaUrl, p.audioEnUrl, p.audioZhUrl, p.audioKoUrl].forEach(u => { if (u) preloadPointAudio(u); }); }); // 新規音声も先読み
       ttsPump(); // 読み上げ文の先行生成
       tick(); // 新規ポイントが現在区間なら、すぐ判定に回す
     } catch (e) { if (manual) nv.pointLog = "再読込失敗: " + (e && e.message); /* 取れなければ前のポイントで通常運転 */ }
@@ -2271,5 +2318,5 @@
   }
 
   window.ttShowNavi = function (idx) { open(ttTrainDetailRegistry[idx]); };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow };
 })();

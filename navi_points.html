@@ -4,7 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.4 -->
+<!-- version: 1.3.5 -->
+<!-- 1.3.5: 車内放送の言語別テキスト（textJa／textEn／textZh／textKo）も
+     編集時に消さず保持するだけ（地点放送のUI・動作は不変）。設定は
+     車内放送ページ（navi_conductor.html 1.2.0〜）で行う。 -->
 <!-- 1.3.4: 音声アップロード先を別Cloudflareアカウントの navi-audio Worker
      （https://navi-audio.tuts4-navi.workers.dev）へ切り替え。地点データ保存先は従来Workerのまま。 -->
 <!-- 1.3.3: 車内放送の4言語化に合わせ、編集時に zhStartSec／koStartSec／
@@ -590,6 +593,10 @@ $("btnAdd").onclick = async () => {
     ...(prev && prev.audioEnUrl ? { audioEnUrl: prev.audioEnUrl } : {}),
     ...(prev && prev.audioZhUrl ? { audioZhUrl: prev.audioZhUrl } : {}),
     ...(prev && prev.audioKoUrl ? { audioKoUrl: prev.audioKoUrl } : {}),
+    ...(prev && prev.textJa ? { textJa: prev.textJa } : {}),
+    ...(prev && prev.textEn ? { textEn: prev.textEn } : {}),
+    ...(prev && prev.textZh ? { textZh: prev.textZh } : {}),
+    ...(prev && prev.textKo ? { textKo: prev.textKo } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
