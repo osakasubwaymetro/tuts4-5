@@ -1,4 +1,9 @@
-// trainnavi.js v1.16.12
+// trainnavi.js v1.16.13
+// 1.16.13: 右下スポット放送の左／右扉開案内で、会社別に登録した扉開扉
+//        方向案内パーツの音声を再生する（ユーザー報告）。扉パーツは
+//        condConfig.door に別保存のため、スポット一覧の内蔵項目へ
+//        取り込んでいなかった。単独・追加スポットとも登録音声を優先し、
+//        未登録の言語は従来の内蔵文読み上げへフォールバックする。
 // 1.16.12: 再生中の設定変更を反映（ユーザー報告）。乗換パーツは設定に
 //        関係なく計画へ入っていたため、再生直前に現在の乗換ON/OFF・
 //        扉開（左/右/無し）・追加スポット言語で判定して飛ばす／入れる
@@ -726,14 +731,38 @@
     const c = condCfg(company);
     return c && Array.isArray(c.spots) ? c.spots : [];
   }
-  // 内蔵スポット＋会社別スポット（同じ id は会社別が優先）
+  // 内蔵スポット＋会社別スポット（同じ id は会社別が優先）。
+  // 左／右扉開案内は、会社別設定の扉パーツ（condConfig.door）を
+  // スポット項目へ取り込む（1.16.13）。登録音声があれば単独・追加
+  // スポットでもそれを鳴らし、未登録の言語は内蔵文で補う。
   function condAllSpots(company) {
-    const comp = condCompanySpots(company).map(sp => ({
-      id: sp.id, tab: sp.tab === "conn" ? "conn" : "arrdep",
-      name: sp.name || sp.id, company: true, audio: sp.audio || {}, texts: sp.text || {},
-    }));
+    const cfg = condCfg(company);
+    const doorSpot = sp => {
+      const parts = cfg && cfg.door && cfg.door[sp.id];
+      if (!parts) return sp;
+      const audio = {}, texts = { ja: sp.text || "", en: sp.textEn || "" };
+      for (const [lang] of COND_LANGS) {
+        const part = parts[lang];
+        if (!part) continue;
+        if (part.audioUrl) audio[lang] = part.audioUrl;
+        if (part.text) texts[lang] = part.text;
+      }
+      return { ...sp, audio, texts };
+    };
+    const comp = condCompanySpots(company).map(sp => {
+      const base = COND_SPOTS.find(x => x.id === sp.id);
+      const withDoor = base && (sp.id === "left" || sp.id === "right") ? doorSpot(base) : null;
+      return {
+        id: sp.id, tab: sp.tab === "conn" ? "conn" : "arrdep",
+        name: sp.name || sp.id, company: true,
+        // 会社別スポットで未登録の言語は扉パーツ／内蔵文で補う
+        audio: { ...(withDoor ? withDoor.audio : {}), ...(sp.audio || {}) },
+        texts: { ...(withDoor ? withDoor.texts : {}), ...(sp.text || {}) },
+      };
+    });
     const ids = new Set(comp.map(sp => sp.id));
-    return [...COND_SPOTS.filter(sp => !ids.has(sp.id)), ...comp];
+    return [...COND_SPOTS.filter(sp => !ids.has(sp.id))
+      .map(sp => (sp.id === "left" || sp.id === "right") ? doorSpot(sp) : sp), ...comp];
   }
   function condSpotById(id, company) {
     return condAllSpots(company).find(sp => sp.id === id) || null;
