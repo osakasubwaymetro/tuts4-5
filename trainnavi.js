@@ -1,4 +1,12 @@
-// trainnavi.js v1.16.23
+// trainnavi.js v1.16.24
+// 1.16.24: 保存設定が無い列車でも、日英分割音声（audioJaUrl/audioEnUrl）の
+//        地点放送を自動再生する（実機報告。PiPでフェーズ放送は鳴るのに
+//        地点放送だけ鳴らなかった）。従来は単一 audioUrl しか見ず、分割音声の
+//        地点は端末読み上げ（speechSynthesis）に落ちていたため、PiP／
+//        バックグラウンドでは無音になっていた。分割音声は既存の
+//        pointPlayItems 経路で日→英の順に再生する（音量均等化あり、
+//        頭・末尾の無音は削らない）。単一 audioUrl の地点と、テキストしか
+//        無い地点の読み上げフォールバックは従来どおり。
 // 1.16.23: 車掌モードの放送方法「自動」を位置連動にした（ユーザー指示）。
 //        デフォルトは手動（手動は従来どおり場面タップ→再生画面で再生ボタン待ち）。
 //        自動では一覧画面のまま位置を見て、割り当て場面（発車後／到着前）の
@@ -2902,6 +2910,17 @@
         if (assigned) items = items.concat(condAddedItems(scene));
         if (items.filter(condItemAllowed).length) { pointPlayItems(items, condPointLabel(p)); return; }
       }
+    }
+    // 保存設定が無い列車でも、日英分割音声（audioJaUrl/audioEnUrl）は
+    // 登録音声として再生する（1.16.24）。単一 audioUrl がある地点は
+    // 従来経路のまま。取得に失敗した分は pointPlayItems 内で
+    // テキスト読み上げへフォールバックする。
+    if (!p.audioUrl && (p.audioJaUrl || p.audioEnUrl)) {
+      const items = [];
+      if (p.audioJaUrl) items.push({ url: p.audioJaUrl, from: null, to: null, lang: "ja", label: "本編", text: p.textJa || p.text || "", kind: "main" });
+      if (p.audioEnUrl) items.push({ url: p.audioEnUrl, from: null, to: null, lang: "en", label: "本編", text: p.textEn || "", kind: "main" });
+      pointPlayItems(items, condPointLabel(p));
+      return;
     }
     const my = nv.pointTok = (nv.pointTok || 0) + 1;
     nv.pointSpeaking = true; // 読み込み中に次の地点放送が重ならないように（地点同士は従来どおり1件ずつ）
