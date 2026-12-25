@@ -1,4 +1,12 @@
-// trainnavi.js v1.16.28
+// trainnavi.js v1.16.29
+// 1.16.29: 任意放送・再生順・扉が開く側を地点側へ（ユーザー訂正、
+//        navi_conductor.html 1.4.11）。扉が開く側は地点ごとの設定
+//        point.doorSide（left/right）を、場面ごとの切替の次に優先
+//        する（未設定の場面は前回設定、それも無ければ会社別設定
+//        doorSide の旧データ、無ければ「無し」）。再生順は2系統で、
+//        地点独自順（parts）＞会社のデフォルト設定（condConfig.order）
+//        は従来どおり。会社任意音声の旧データもデフォルト順で従来
+//        どおり鳴る。
 // 1.16.28: 会社別設定の任意音声＋扉左右の既定（ユーザー指示、
 //        navi_conductor.html 1.4.10）。condConfig.companies[会社] の
 //        customs [{id,label,text,audio:{ja,en,zh,ko}}] を、再生順
@@ -1011,8 +1019,16 @@
   }
   function condDoor(scene) {
     if (nv.cond.doors[scene.id]) return nv.cond.doors[scene.id];
+    // 地点ごとの扉が開く側（1.16.29。3.ポイントの内容で設定）。
+    // 場面ごとの切替が最優先で、次にこの地点の設定。
+    const pt = condPointForScene(scene);
+    if (pt && (pt.doorSide === "left" || pt.doorSide === "right")) return pt.doorSide;
+    if (scene.kind === "pre") {
+      const stop = condStopPoints(scene.k).find(x => x.doorSide === "left" || x.doorSide === "right");
+      if (stop) return stop.doorSide;
+    }
     // 未設定の場面は前回設定を初期値にする（1.16.28。ユーザー指示）。
-    // 前回設定が無ければ会社別設定の扉左右（到着場面のみ）、
+    // 前回設定が無ければ会社別設定の扉左右（到着場面のみ。旧データ）、
     // それも無ければ「無し」
     if (["left", "right", "none"].includes(nv.cond.doorDefault))
       return nv.cond.doorDefault;

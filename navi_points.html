@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.11 -->
+<!-- version: 1.3.12 -->
+<!-- 1.3.12: 地点ごとの扉が開く側 point.doorSide（navi_conductor.html
+     1.4.11 / trainnavi.js 1.16.29）を編集・保存で保持し、扉パーツの
+     プレビューは地点設定を会社別設定の旧 doorSide より優先する。
+     地点独自順（parts）の保持・プレビューは従来どおり。 -->
 <!-- 1.3.11: 扉パーツのプレビューは会社別設定の扉左右（doorSide、
      navi_conductor.html 1.4.10 / trainnavi.js 1.16.28）を優先する。
      condConfig（会社任意音声・扉左右含む）は従来どおり保持して保存。 -->
@@ -424,7 +428,7 @@ function renderList() {
       <td>${p.fromStation === p.toStation ? esc(p.fromStation) + "（停車中）" : esc(p.fromStation) + " → " + esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}${Array.isArray(p.parts) && p.parts.length ? `<br><span class="mut">パーツ構成（この地点専用）: ${esc(p.parts.map(q => (q.label || q.kind) + "（" + (q.kind === "custom" ? (["ja","en","zh","ko"].filter(l => (q.audio && q.audio[l]) || (q.audioUrl && (q.lang || "ja") === l)).map(l => ({ja:"日",en:"英",zh:"中",ko:"韓"})[l]).join("・") || "音声未設定") : ({ja:"日",en:"英",zh:"中",ko:"韓"})[q.lang]) + "）").join(" → "))}</span>` : ""}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}${Array.isArray(p.parts) && p.parts.length ? `<br><span class="mut">地点独自順: ${esc(p.parts.map(q => (q.label || q.kind) + "（" + (q.kind === "custom" ? (["ja","en","zh","ko"].filter(l => (q.audio && q.audio[l]) || (q.audioUrl && (q.lang || "ja") === l)).map(l => ({ja:"日",en:"英",zh:"中",ko:"韓"})[l]).join("・") || "音声未設定") : ({ja:"日",en:"英",zh:"中",ko:"韓"})[q.lang]) + "）").join(" → "))}</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap">${(p.audioUrl || p.text || p.audioJaUrl || (Array.isArray(p.parts) && p.parts.length)) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
@@ -485,10 +489,11 @@ function stopListAudio() {
   document.querySelectorAll("[data-play]").forEach(b => b.textContent = "▶ 再生");
 }
 let partsPreviewTok = 0;
-function partPreviewUrl(q, company) {
+function partPreviewUrl(q, company, point) {
   const cfg = (condConfig && condConfig.companies && condConfig.companies[company]) || {};
   if (q.kind === "door") {
-    const sides = cfg.doorSide === "right" ? ["right", "left"] : ["left", "right"];
+    const pref = (point && point.doorSide) || cfg.doorSide;
+    const sides = pref === "right" ? ["right", "left"] : ["left", "right"];
     for (const side of sides) {
       const part = cfg.door && cfg.door[side] && cfg.door[side][q.lang];
       if (part && part.audioUrl) return { url: part.audioUrl, text: part.text || "" };
@@ -528,7 +533,7 @@ function playPoint(p) {
       if (partsPreviewTok !== my) return;
       if (i >= seq.length) { stopListAudio(); return; }
       const q = seq[i++];
-      const { url, text, fromSec, toSec } = partPreviewUrl(q, p.company);
+      const { url, text, fromSec, toSec } = partPreviewUrl(q, p.company, p);
       if (url) {
         playAudio = new Audio(pointAudioUrl(url));
         let advanced = false;
@@ -748,8 +753,9 @@ $("btnAdd").onclick = async () => {
     ...(prev && prev.textTransferZh ? { textTransferZh: prev.textTransferZh } : {}),
     ...(prev && prev.textTransferKo ? { textTransferKo: prev.textTransferKo } : {}),
     ...(prev && prev.spotIds && prev.spotIds.length ? { spotIds: prev.spotIds } : {}),
-    // 地点専用パーツ構成も車内放送ページ側の設定（1.3.9）
+    // 地点独自順・扉が開く側も車内放送ページ側の設定（1.3.9 / 1.3.12）
     ...(prev && Array.isArray(prev.parts) && prev.parts.length ? { parts: prev.parts } : {}),
+    ...(prev && (prev.doorSide === "left" || prev.doorSide === "right") ? { doorSide: prev.doorSide } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
