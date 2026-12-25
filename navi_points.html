@@ -4,7 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.8 -->
+<!-- version: 1.3.9 -->
+<!-- 1.3.9: 地点ごとのパーツ構成（parts）の保持＋パーツ順プレビュー
+     （ユーザー指示、trainnavi.js 1.16.26／navi_conductor.html 1.4.8）。
+     パーツ構成の設定は車内放送ページで行い、このページで編集・保存
+     しても消さない。一覧の再生は parts がある地点ではその順序で試聴
+     する。地点未設定時は会社設定の再生順で鳴る（地点設定が優先）。 -->
 <!-- 1.3.8: 停車中放送＋旧音声欄の整理（ユーザー指示、trainnavi.js
      1.16.25／navi_conductor.html 1.4.7）。手前駅＝次駅＝同駅名で登録
      すると、その駅の停車中放送になる。旧単一音声ファイル欄は非表示に
@@ -412,9 +417,9 @@ function renderList() {
       <td>${p.fromStation === p.toStation ? esc(p.fromStation) + "（停車中）" : esc(p.fromStation) + " → " + esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}${Array.isArray(p.parts) && p.parts.length ? `<br><span class="mut">パーツ構成（この地点専用）: ${esc(p.parts.map(q => (q.label || q.kind) + "（" + ({ja:"日",en:"英",zh:"中",ko:"韓"})[q.lang] + "）").join(" → "))}</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
-      <td style="white-space:nowrap">${(p.audioUrl || p.text) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
+      <td style="white-space:nowrap">${(p.audioUrl || p.text || p.audioJaUrl || (Array.isArray(p.parts) && p.parts.length)) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
   renderMarkers();
 }
@@ -472,9 +477,69 @@ function stopListAudio() {
   playingId = null;
   document.querySelectorAll("[data-play]").forEach(b => b.textContent = "▶ 再生");
 }
+let partsPreviewTok = 0;
+function partPreviewUrl(q, company) {
+  const cfg = (condConfig && condConfig.companies && condConfig.companies[company]) || {};
+  if (q.kind === "door") {
+    for (const side of ["left", "right"]) {
+      const part = cfg.door && cfg.door[side] && cfg.door[side][q.lang];
+      if (part && part.audioUrl) return { url: part.audioUrl, text: part.text || "" };
+      if (part && part.text) return { url: "", text: part.text };
+    }
+    return { url: "", text: "" };
+  }
+  if (q.kind === "spot") {
+    const sp = (cfg.spots || []).find(x => x.id === q.spotId);
+    let url = sp && sp.audio && sp.audio[q.lang] || "";
+    if (!url && (q.spotId === "left" || q.spotId === "right") && cfg.door && cfg.door[q.spotId]) {
+      const part = cfg.door[q.spotId][q.lang];
+      if (part && part.audioUrl) url = part.audioUrl;
+    }
+    return { url, text: "" };
+  }
+  return { url: q.audioUrl || "", text: q.text || "", fromSec: q.fromSec || null, toSec: q.toSec || null };
+}
 function playPoint(p) {
-  if (playingId === p.id) { stopListAudio(); return; }
+  if (playingId === p.id) { partsPreviewTok++; stopListAudio(); return; }
   stopListAudio();
+  if (Array.isArray(p.parts) && p.parts.length) {
+    playingId = p.id;
+    const btn = document.querySelector(`[data-play="${CSS.escape(String(p.id))}"]`);
+    if (btn) btn.textContent = "■ 停止";
+    const my = ++partsPreviewTok;
+    let i = 0;
+    const next = () => {
+      if (partsPreviewTok !== my) return;
+      if (i >= p.parts.length) { stopListAudio(); return; }
+      const q = p.parts[i++];
+      const { url, text, fromSec, toSec } = partPreviewUrl(q, p.company);
+      if (url) {
+        playAudio = new Audio(pointAudioUrl(url));
+        let advanced = false;
+        const adv = () => { if (!advanced) { advanced = true; next(); } };
+        playAudio.onended = adv;
+        playAudio.onerror = adv;
+        if (fromSec) playAudio.addEventListener("loadedmetadata", () => {
+          try { playAudio.currentTime = fromSec; } catch (e) {}
+        }, { once: true });
+        if (toSec) playAudio.addEventListener("timeupdate", () => {
+          if (playAudio && playAudio.currentTime >= toSec) { try { playAudio.pause(); } catch (e) {} adv(); }
+        });
+        playAudio.play().catch(adv);
+        return;
+      }
+      if (text && window.speechSynthesis && q.lang === "ja") {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = "ja-JP";
+        u.onend = u.onerror = () => next();
+        setTimeout(() => { if (partsPreviewTok === my) speechSynthesis.speak(u); }, 50);
+        return;
+      }
+      setTimeout(next, 300);
+    };
+    next();
+    return;
+  }
   playingId = p.id;
   const btn = document.querySelector(`[data-play="${CSS.escape(String(p.id))}"]`);
   if (btn) btn.textContent = "■ 停止";
@@ -616,7 +681,8 @@ $("btnAdd").onclick = async () => {
   $("btnAdd").disabled = true;
   // 旧単一音声は新規追加不可（1.3.8）。既存ポイントの audioUrl は保持する。
   const prev0 = editingId ? points.find(x => x.id === editingId) : null;
-  if (!text && !audioUrl && !(prev0 && (prev0.audioJaUrl || prev0.audioEnUrl || prev0.audioZhUrl || prev0.audioKoUrl))) {
+  if (!text && !audioUrl && !(prev0 && (prev0.audioJaUrl || prev0.audioEnUrl || prev0.audioZhUrl || prev0.audioKoUrl ||
+      (Array.isArray(prev0.parts) && prev0.parts.length)))) {
     $("btnAdd").disabled = false;
     return msg("読み上げ文を入れてください（言語別音声は車内放送ページで追加できます）");
   }
@@ -666,6 +732,8 @@ $("btnAdd").onclick = async () => {
     ...(prev && prev.textTransferZh ? { textTransferZh: prev.textTransferZh } : {}),
     ...(prev && prev.textTransferKo ? { textTransferKo: prev.textTransferKo } : {}),
     ...(prev && prev.spotIds && prev.spotIds.length ? { spotIds: prev.spotIds } : {}),
+    // 地点専用パーツ構成も車内放送ページ側の設定（1.3.9）
+    ...(prev && Array.isArray(prev.parts) && prev.parts.length ? { parts: prev.parts } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
