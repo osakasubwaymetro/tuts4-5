@@ -4,7 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.9 -->
+<!-- version: 1.3.10 -->
+<!-- 1.3.10: 任意音声パーツの4言語化（ユーザー指示、trainnavi.js
+     1.16.27／navi_conductor.html 1.4.9）。一覧表示とパーツ順
+     プレビューで任意音声の audio:{ja,en,zh,ko} を日英中韓の順に
+     展開する。編集・保存での parts 保持は従来どおり。 -->
 <!-- 1.3.9: 地点ごとのパーツ構成（parts）の保持＋パーツ順プレビュー
      （ユーザー指示、trainnavi.js 1.16.26／navi_conductor.html 1.4.8）。
      パーツ構成の設定は車内放送ページで行い、このページで編集・保存
@@ -417,7 +421,7 @@ function renderList() {
       <td>${p.fromStation === p.toStation ? esc(p.fromStation) + "（停車中）" : esc(p.fromStation) + " → " + esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}${Array.isArray(p.parts) && p.parts.length ? `<br><span class="mut">パーツ構成（この地点専用）: ${esc(p.parts.map(q => (q.label || q.kind) + "（" + ({ja:"日",en:"英",zh:"中",ko:"韓"})[q.lang] + "）").join(" → "))}</span>` : ""}</td>
+      <td>${esc(p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒（車内放送ページで設定）</span>` : ""}${Array.isArray(p.parts) && p.parts.length ? `<br><span class="mut">パーツ構成（この地点専用）: ${esc(p.parts.map(q => (q.label || q.kind) + "（" + (q.kind === "custom" ? (["ja","en","zh","ko"].filter(l => (q.audio && q.audio[l]) || (q.audioUrl && (q.lang || "ja") === l)).map(l => ({ja:"日",en:"英",zh:"中",ko:"韓"})[l]).join("・") || "音声未設定") : ({ja:"日",en:"英",zh:"中",ko:"韓"})[q.lang]) + "）").join(" → "))}</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap">${(p.audioUrl || p.text || p.audioJaUrl || (Array.isArray(p.parts) && p.parts.length)) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
@@ -507,11 +511,19 @@ function playPoint(p) {
     const btn = document.querySelector(`[data-play="${CSS.escape(String(p.id))}"]`);
     if (btn) btn.textContent = "■ 停止";
     const my = ++partsPreviewTok;
+    // 任意音声は4言語分を日英中韓の順に展開（1.3.10）
+    const seq = p.parts.flatMap(q => {
+      if (q.kind !== "custom") return [q];
+      const audio = { ...(q.audio || {}) };
+      if (q.audioUrl && !audio[q.lang || "ja"]) audio[q.lang || "ja"] = q.audioUrl;
+      const langs = ["ja", "en", "zh", "ko"].filter(l => audio[l]);
+      return langs.length ? langs.map(lang => ({ ...q, lang, audioUrl: audio[lang] })) : [q];
+    });
     let i = 0;
     const next = () => {
       if (partsPreviewTok !== my) return;
-      if (i >= p.parts.length) { stopListAudio(); return; }
-      const q = p.parts[i++];
+      if (i >= seq.length) { stopListAudio(); return; }
+      const q = seq[i++];
       const { url, text, fromSec, toSec } = partPreviewUrl(q, p.company);
       if (url) {
         playAudio = new Audio(pointAudioUrl(url));

@@ -1,4 +1,10 @@
-// trainnavi.js v1.16.26
+// trainnavi.js v1.16.27
+// 1.16.27: 任意音声パーツの4言語化（ユーザー指示、navi_conductor.html
+//        1.4.9）。パーツ構成の「任意音声」は言語選択が無く、1パーツに
+//        4言語分の音声 audio:{ja,en,zh,ko} を持つ。再生計画ではその
+//        位置で放送言語ONの言語を日英中韓の順に展開する。旧形式
+//        （単一 audioUrl＋lang）の任意音声はその言語分として鳴らす。
+//        本編・乗換・扉・初期設定啓発パーツと parts の無い地点は不変。
 // 1.16.26: 地点ごとのパーツ構成（ユーザー指示）。各地点（地点放送／停車中
 //        放送）が独立した parts 配列 [{id,kind,lang,label,text,audioUrl,
 //        spotId}] を持ち、スポットではない任意音声（本編の追加分・到着案内
@@ -1163,7 +1169,9 @@
       const addedJa = condAddedItems(scene).filter(condItemAllowed).map(it => it.displayText || it.text).filter(Boolean);
       // 表示は「日：日本語文」「英：日本語文」形式（1.16.10）。行は音声／
       // 区間がある言語だけ出し、文は全言語とも日本語文を使う
-      const partAvail = lang => points.some(pt => (pt.parts || []).some(q => q.lang === lang && (q.audioUrl || q.text || q.kind === "door" || q.kind === "spot")));
+      const partAvail = lang => points.some(pt => (pt.parts || []).some(q =>
+        (q.kind === "custom" && q.audio && q.audio[lang]) ||
+        (q.lang === lang && (q.audioUrl || q.text || q.kind === "door" || q.kind === "spot"))));
       const avail = { ja: points.some(pt => pt.audioUrl || pt.audioJaUrl || pt.textJa || pt.text) || partAvail("ja"),
                       en: points.some(pt => pt.audioEnUrl || pt.enStartSec) || partAvail("en"),
                       zh: points.some(pt => pt.audioZhUrl || pt.zhStartSec) || partAvail("zh"),
@@ -1491,7 +1499,29 @@
       const build = langs => {
         const out = [];
         for (const q of point.parts) {
-          if (!q || !langs[q.lang]) continue;
+          if (!q) continue;
+          if (q.kind === "custom") {
+            // 任意音声（1.16.27）：1パーツ＝4言語分。放送言語ONの言語を
+            // 日英中韓の順にこの位置で展開する
+            const label = q.label || "音声";
+            const audio = {};
+            if (q.audio && typeof q.audio === "object")
+              for (const [l] of COND_LANGS) if (q.audio[l]) audio[l] = q.audio[l];
+            if (q.audioUrl && !audio[q.lang || "ja"]) audio[q.lang || "ja"] = q.audioUrl;
+            let pushed = false;
+            for (const [l] of COND_LANGS) {
+              if (!langs[l] || !audio[l]) continue;
+              out.push({ url: audio[l], from: null, to: null, lang: l, label,
+                         text: q.text || "", displayText: q.text || label,
+                         kind: "main", sceneId: scene.id });
+              pushed = true;
+            }
+            if (!pushed && langs.ja && q.text)
+              out.push({ tts: q.text.split(/(?<=。)/).filter(Boolean), lang: "ja", label,
+                         text: q.text, displayText: q.text, kind: "main", sceneId: scene.id });
+            continue;
+          }
+          if (!langs[q.lang]) continue;
           const label = q.label || ({ main: "本編", transfer: "乗換", door: "扉開案内", spot: "初期設定啓発", custom: "音声" })[q.kind] || "音声";
           const displayText = q.text || label;
           if (q.kind === "door") {
@@ -2788,7 +2818,8 @@
         .filter(p => {
           if (!p || p.enabled === false) return false;
           if (!(p.text || p.textJa || p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl ||
-                (Array.isArray(p.parts) && p.parts.some(q => q && (q.audioUrl || q.text))))) return false;
+                (Array.isArray(p.parts) && p.parts.some(q => q && (q.audioUrl || q.text ||
+                  (q.audio && Object.values(q.audio).some(Boolean))))))) return false;
           if (!pointRouteOk(p, nv.meta || {})) return false;
           if (isStopPoint(p)) { // 停車中放送はその駅が停車駅にあれば有効（1.16.25）
             const k = pointStationIndex(p);
@@ -2822,7 +2853,8 @@
       if (changed || manual) nv.pointLog = `再読込 ${next.length}件` + (fresh.length ? `（新規${fresh.length}件）` : "");
       next.forEach(p => { [p.audioUrl, p.audioJaUrl, p.audioEnUrl, p.audioZhUrl, p.audioKoUrl,
         p.audioTransferJaUrl, p.audioTransferEnUrl, p.audioTransferZhUrl, p.audioTransferKoUrl,
-        ...(Array.isArray(p.parts) ? p.parts.map(q => q && q.audioUrl) : [])]
+        ...(Array.isArray(p.parts) ? p.parts.flatMap(q => q ? [q.audioUrl,
+          ...(q.audio ? Object.values(q.audio) : [])] : []) : [])]
         .forEach(u => { if (u) preloadPointAudio(u); }); }); // 新規音声も先読み
       // 会社別パーツ（扉・スポット）の音声も先読み
       const cfgs = (nv.condConfig && nv.condConfig.companies) || {};

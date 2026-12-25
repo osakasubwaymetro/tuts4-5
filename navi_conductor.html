@@ -4,7 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.8 -->
+<!-- version: 1.4.9 -->
+<!-- 1.4.9: 任意音声パーツの4言語化（ユーザー指示、trainnavi.js 1.16.27）。
+     パーツ構成の「任意音声」は言語選択を無くし、本編・乗換と同じ
+     「音声アップロード」ボタン→ダイアログで日本語・英語・中国語・
+     韓国語をそれぞれ追加する形にした（1パーツ＝4言語分の音声
+     audio:{ja,en,zh,ko}。再生は放送言語ONの言語を日英中韓の順に
+     その位置で鳴らす）。既存の任意音声（単一 audioUrl＋lang）は
+     その言語の音声として読み込み、互換用に audioUrl へ日本語分を
+     残す。本編・乗換・扉・初期設定啓発パーツは従来どおり言語別。 -->
 <!-- 1.4.8: 地点ごとのパーツ構成＋プレビュー（ユーザー指示、trainnavi.js
      1.16.26）。各地点（地点放送／停車中放送）が独立した parts 配列を持ち、
      スポットではない任意音声（本編の追加分・到着案内等）も含めて好きな
@@ -328,7 +336,7 @@ dialog.spotdlg h2{font-size:17px;margin:0;color:#fff}
   </div>
   <div class="row">
     <div style="flex:2 1 260px"><label>パーツ構成（この地点専用。好きな順番で組み立て）</label>
-      <div class="mut">この地点だけの再生順です（全体共通・会社別設定ではありません）。本編・乗換・任意音声（到着案内などスポットではない音声）・扉開案内・初期設定啓発を、↑↓で並び替え、追加・削除・複製できます。例：本編（日）→本編（英）→到着案内（日）→到着案内（英）→乗換（日）→乗換（英）。車掌画面では放送言語ON/OFF・乗換有無・扉左右の設定が各パーツに効きます。既存地点は編集時に現在の構成（会社設定の順序）から表示します。パーツを並び替え・追加・削除など変更した地点だけ地点専用順序として保存され、何も設定していない地点は会社設定（下の「5. 会社別設定」の再生順）の順序で鳴ります。優先順位：地点ごとのパーツ順序 ＞ 会社設定の順序。</div>
+      <div class="mut">この地点だけの再生順です（全体共通・会社別設定ではありません）。本編・乗換・任意音声（到着案内などスポットではない音声）・扉開案内・初期設定啓発を、↑↓で並び替え、追加・削除・複製できます。例：本編（日）→本編（英）→任意音声「到着案内」（音声アップロードで日英中韓を入れる）→乗換（日）→乗換（英）。任意音声は言語選択が無く、1パーツに4言語分の音声を持ち、放送言語ONの言語が日英中韓の順にその位置で鳴ります。車掌画面では放送言語ON/OFF・乗換有無・扉左右の設定が各パーツに効きます。既存地点は編集時に現在の構成（会社設定の順序）から表示します。パーツを並び替え・追加・削除など変更した地点だけ地点専用順序として保存され、何も設定していない地点は会社設定（下の「5. 会社別設定」の再生順）の順序で鳴ります。優先順位：地点ごとのパーツ順序 ＞ 会社設定の順序。</div>
       <div id="fParts"></div>
       <div class="row" style="margin-top:8px;align-items:center">
         <div style="flex:0 0 auto">
@@ -573,6 +581,7 @@ let partsDirty = false; // パーツ構成を実際に変更した時だけ地�
                         // （未変更の既存地点は会社設定の再生順のまま）
 let partsSyncing = false;
 let partsPreviewTok = 0, partsPreviewAudio = null;
+let partPendingFiles = new Map(); // 任意音声ダイアログで選択中（未アップロード）のファイル "partId:lang" -> File（1.4.9。再描画で消えない）
 let condConfig = { companies: {} }; // 会社別設定（再生順・扉パーツ・スポット。1.3.0）
 let cfgSpotEditingId = null;
 let cfgDoorAudioUrl = { left: { ja: "", en: "", zh: "", ko: "" }, right: { ja: "", en: "", zh: "", ko: "" } };
@@ -821,7 +830,7 @@ function renderList() {
       <td>${p.fromStation === p.toStation ? esc(p.fromStation) + "（停車中）" : esc(p.fromStation) + " → " + esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
-      <td>${esc(p.textJa || p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}_セット音声`)}` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>${dlBtnHtml(p["audio" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_${label}`)}`).join("")}${p.textTransferJa ? `<br><span class="mut">乗換の日本語文: ${esc(p.textTransferJa)}</span>` : ""}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}音声: ${esc(p["audioTransfer" + cap + "Url"])}</span>${p["audioTransfer" + cap + "Url"] ? dlBtnHtml(p["audioTransfer" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_乗換${label}`) : ""}`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${Array.isArray(p.parts) && p.parts.length ? `<br><span class="mut">パーツ構成（この地点専用）: ${esc(p.parts.map(q => (q.label || ({main:"本編",transfer:"乗換",door:"扉開案内",spot:"初期設定啓発",custom:"任意音声"})[q.kind] || q.kind) + "（" + ({ja:"日",en:"英",zh:"中",ko:"韓"})[q.lang] + "）").join(" → "))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
+      <td>${esc(p.textJa || p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}_セット音声`)}` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>${dlBtnHtml(p["audio" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_${label}`)}`).join("")}${p.textTransferJa ? `<br><span class="mut">乗換の日本語文: ${esc(p.textTransferJa)}</span>` : ""}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}音声: ${esc(p["audioTransfer" + cap + "Url"])}</span>${p["audioTransfer" + cap + "Url"] ? dlBtnHtml(p["audioTransfer" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_乗換${label}`) : ""}`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${Array.isArray(p.parts) && p.parts.length ? `<br><span class="mut">パーツ構成（この地点専用）: ${esc(p.parts.map(q => (q.label || ({main:"本編",transfer:"乗換",door:"扉開案内",spot:"初期設定啓発",custom:"任意音声"})[q.kind] || q.kind) + "（" + (q.kind === "custom" ? (LANGS.filter(([l]) => partAudioMap(q)[l]).map(([l]) => ({ja:"日",en:"英",zh:"中",ko:"韓"})[l]).join("・") || "音声未設定") : ({ja:"日",en:"英",zh:"中",ko:"韓"})[q.lang]) + "）").join(" → "))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
       <td>${p.enabled ? "有効" : "無効"}${p.id === editingId ? "<br>編集中" : ""}</td>
       <td style="white-space:nowrap">${(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl || p.text || (Array.isArray(p.parts) && p.parts.length)) ? `<button class="sm sub" data-play="${esc(p.id)}" type="button">${p.id === playingId ? "■ 停止" : "▶ 再生"}</button>${dlBtnHtml(p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl, `${p.route}_${p.fromStation}_${p.toStation}`)} ` : ""}<button class="sm sub" data-edit="${esc(p.id)}" type="button">編集</button>
       <button class="sm ng" data-del="${esc(p.id)}" type="button">削除</button></td></tr>`).join("");
@@ -1098,7 +1107,8 @@ function editPoint(id) {
   selSpotIds = Array.isArray(p.spotIds) ? [...p.spotIds] : [];
   renderSpotIdChoices();
   formParts = (Array.isArray(p.parts) && p.parts.length)
-    ? p.parts.map(q => ({ ...q })) : synthesizeParts(p);
+    ? p.parts.map(q => normalizeCustomPart({ ...q, ...(q.audio ? { audio: { ...q.audio } } : {}) }))
+    : synthesizeParts(p);
   partsDirty = Array.isArray(p.parts) && p.parts.length > 0;
   renderParts();
   partsReady = true;
@@ -1177,8 +1187,25 @@ $("btnAdd").onclick = async () => {
       catch (e) { $("btnAdd").disabled = false; return msg(`乗換${name}音声のアップロード失敗: ` + e.message); }
     }
   }
-  // パーツ構成で選んだまま未アップロードのファイルも先に上げる（1.4.8）
+  // パーツ構成で選んだまま未アップロードのファイルも先に上げる（1.4.8）。
+  // 任意音声はダイアログで選んだ言語別ファイル（1.4.9）
   for (let i = 0; i < formParts.length; i++) {
+    const q = formParts[i];
+    if (q.kind === "custom") {
+      for (const [lang, , name] of LANGS) {
+        const f = partPendingFiles.get(q.id + ":" + lang);
+        if (!f) continue;
+        $("formMsg").textContent = `パーツ${i + 1}の${name}音声をアップロード中…`;
+        try {
+          const d = await uploadFileToWorker(f);
+          partsDirty = true;
+          q.audio = { ...partAudioMap(q), [lang]: d.url };
+          normalizeCustomPart(q);
+          partPendingFiles.delete(q.id + ":" + lang);
+        } catch (e) { $("btnAdd").disabled = false; return msg(`パーツ${i + 1}の${name}音声アップロード失敗: ` + e.message); }
+      }
+      continue;
+    }
     const input = document.querySelector(`[data-part-file="${i}"]`);
     const f = input && input.files && input.files[0];
     if (!f) continue;
@@ -1197,7 +1224,8 @@ $("btnAdd").onclick = async () => {
   const transferText = { ja: $("fTextTransferJa").value.trim(), ...formTransferText };
   const langText = { ja: text, ...formLangText };
   if (!text && !audioUrl && !LANGS.some(([lang]) => langAudio[lang]) &&
-      !formParts.some(q => q.audioUrl || q.text || q.kind === "door" || q.kind === "spot")) {
+      !formParts.some(q => q.audioUrl || q.text || q.kind === "door" || q.kind === "spot" ||
+        (q.kind === "custom" && LANGS.some(([l]) => partAudioMap(q)[l])))) {
     $("btnAdd").disabled = false;
     return msg("日本語の文・各言語音声のどれかを入れてください");
   }
@@ -1259,7 +1287,7 @@ $("btnAdd").onclick = async () => {
     ...(selSpotIds.length ? { spotIds: [...selSpotIds] } : {}),
     // 地点専用パーツ構成（1.4.8）。実際に変更した地点だけ保存し、
     // 未設定地点は会社設定の再生順で鳴らす（優先順位：地点 ＞ 会社）
-    ...(partsDirty && formParts.length ? { parts: formParts.map(q => ({ ...q })) } : {}),
+    ...(partsDirty && formParts.length ? { parts: formParts.map(q => partForSave(q)) } : {}),
   };
   const i = points.findIndex(x => x.id === p.id);
   if (i >= 0) points[i] = p; else points.push(p);
@@ -2059,6 +2087,32 @@ const PART_KINDS = [["main", "本編"], ["transfer", "乗換"], ["custom", "任�
   ["door", "扉開案内"], ["spot", "初期設定啓発"]];
 const partKindLabel = k => (PART_KINDS.find(([x]) => x === k) || [k, k])[1];
 const partLangName = l => (LANGS.find(([x]) => x === l) || [l, "", l])[2];
+/* 任意音声は1パーツ＝4言語分の音声 audio:{ja,en,zh,ko}（1.4.9）。
+   旧形式（単一 audioUrl＋lang）はその言語の音声として読む。 */
+function partAudioMap(q) {
+  const out = {};
+  if (q && q.audio && typeof q.audio === "object")
+    for (const [l] of LANGS) if (q.audio[l]) out[l] = q.audio[l];
+  if (q && q.audioUrl && !out[q.lang || "ja"]) out[q.lang || "ja"] = q.audioUrl;
+  return out;
+}
+function normalizeCustomPart(q) {
+  if (!q || q.kind !== "custom") return q;
+  const audio = partAudioMap(q);
+  if (Object.keys(audio).length) q.audio = audio; else delete q.audio;
+  q.lang = "ja"; // 言語選択は無い。互換用の固定値
+  if (audio.ja) q.audioUrl = audio.ja; else delete q.audioUrl;
+  delete q.fromSec; delete q.toSec;
+  return q;
+}
+function partForSave(q) {
+  const out = { ...q };
+  if (out.kind === "custom") {
+    normalizeCustomPart(out);
+    if (out.audio) out.audio = { ...out.audio };
+  } else delete out.audio;
+  return out;
+}
 let partSeq = 0;
 const newPartId = () => "part" + Date.now().toString(36) + (partSeq++).toString(36) +
   Math.random().toString(36).slice(2, 6);
@@ -2201,6 +2255,31 @@ function renderParts() {
         `<option value="${esc(x.id)}"${q.spotId === x.id ? " selected" : ""}>${esc(x.name)}${x.hasAudio ? "" : "（音声未登録）"}</option>`).join("");
       body = `<select data-part-spot="${i}" style="flex:1 1 180px">${opts || `<option value="">（スポットがありません）</option>`}</select>
         <span class="mut">スポット放送の${partLangName(q.lang)}音声を鳴らします</span>`;
+    } else if (q.kind === "custom") {
+      // 任意音声は本編・乗換と同じ「音声アップロード」ボタン→ダイアログで
+      // 4言語それぞれ追加する（1.4.9）。言語選択は無い
+      const audio = partAudioMap(q);
+      const setNames = LANGS.filter(([l]) => audio[l]).map(([, , name]) => name);
+      const langBoxes = LANGS.map(([lang, , name]) => {
+        const pending = partPendingFiles.get(q.id + ":" + lang);
+        return `<div class="langbox"><h3>${name}</h3>
+          <div class="row" style="align-items:center">
+            <div style="flex:1 1 200px"><input type="file" data-part-custom-file="${i}:${lang}" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+            <div style="flex:0 0 auto"><button class="sub" type="button" data-part-custom-upload="${i}:${lang}">${name}音声をアップロード</button></div>
+          </div>
+          <div class="mut" data-part-custom-msg="${i}:${lang}">${audio[lang]
+            ? `<span class="ok">設定中:</span> ${esc(audio[lang])}${dlBtnHtml(audio[lang], formSectionBase() + "_" + (q.label || "任意音声") + "_" + name)} <button class="sm sub" type="button" data-part-custom-clear="${i}:${lang}">外す</button>`
+            : `${name}音声は未設定です`}${pending ? `<br>選択中: ${esc(pending.name)}（未アップロード。追加・更新時にも自動で上がります）` : ""}</div>
+        </div>`;
+      }).join("");
+      body = `<button class="sub" type="button" data-part-custom-open="${i}">音声アップロード</button>
+        <span class="mut audiostate">${setNames.length ? `設定済み：${setNames.join("・")}` : "音声は未設定です（文だけなら読み上げ）"}</span>
+        <dialog class="audiodlg" data-part-custom-dlg="${i}" aria-label="任意音声の音声アップロード">
+          <div class="dlghead"><h2>${esc(q.label || "任意音声")}の音声アップロード</h2>
+            <button class="sub" type="button" data-part-custom-close="${i}">閉じる</button></div>
+          <div class="mut">言語ごとに音声パーツを追加できます（mp3 / m4a / wav / ogg / aac、8MBまで）。閉じても選択中のファイルや入力は消えません。再生は放送言語ONの言語が日本語・英語・中国語・韓国語の順に鳴ります。</div>
+          ${langBoxes}
+        </dialog>`;
     } else {
       const seg = (q.fromSec || q.toSec)
         ? `（旧セット音声の区間 ${q.fromSec || 0}〜${q.toSec || "最後"}秒）` : "";
@@ -2214,7 +2293,7 @@ function renderParts() {
       <div class="prow">
         <span class="pnum">${i + 1}</span>
         <select data-part-kind="${i}">${kindOpts}</select>
-        <select data-part-lang="${i}">${langOpts}</select>
+        ${q.kind === "custom" ? "" : `<select data-part-lang="${i}">${langOpts}</select>`}
         <input type="text" data-part-label="${i}" value="${esc(q.label || "")}" placeholder="名前（例：到着案内）">
         <button class="sub sm" type="button" data-part-up="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
         <button class="sub sm" type="button" data-part-down="${i}" ${i === formParts.length - 1 ? "disabled" : ""}>↓</button>
@@ -2231,7 +2310,16 @@ function renderParts() {
   const changed = () => { partsDirty = true; syncPartsToLegacy(); };
   box.querySelectorAll("[data-part-kind]").forEach(el => el.onchange = () => {
     const q = formParts[Number(el.dataset.partKind)];
+    const prevKind = q.kind;
     q.kind = el.value;
+    if (q.kind === "custom") normalizeCustomPart(q); // 単一音声はその言語分として引き継ぐ
+    else if (prevKind === "custom") { // 4言語分からは日本語（無ければ先頭言語）を引き継ぐ
+      const audio = partAudioMap(q);
+      const lang = LANGS.map(([l]) => l).find(l => audio[l]) || "ja";
+      q.lang = lang;
+      if (audio[lang]) q.audioUrl = audio[lang]; else delete q.audioUrl;
+      delete q.audio;
+    }
     if (q.kind === "spot" && !q.spotId) {
       const first = spotChoiceData().selectable[0] || spotChoiceData().all[0];
       if (first) { q.spotId = first.id; q.label = first.name; }
@@ -2271,10 +2359,14 @@ function renderParts() {
   });
   box.querySelectorAll("[data-part-dup]").forEach(el => el.onclick = () => {
     const i = Number(el.dataset.partDup);
-    formParts.splice(i + 1, 0, { ...formParts[i], id: newPartId() });
+    const src = formParts[i];
+    formParts.splice(i + 1, 0, { ...src, id: newPartId(),
+      ...(src.audio ? { audio: { ...src.audio } } : {}) });
     renderParts(); changed();
   });
   box.querySelectorAll("[data-part-del]").forEach(el => el.onclick = () => {
+    const gone = formParts[Number(el.dataset.partDel)];
+    if (gone) for (const [l] of LANGS) partPendingFiles.delete(gone.id + ":" + l);
     formParts.splice(Number(el.dataset.partDel), 1);
     renderParts(); changed();
   });
@@ -2295,6 +2387,58 @@ function renderParts() {
       formParts[i].audioUrl = d.url;
       delete formParts[i].fromSec; delete formParts[i].toSec;
       renderParts(); changed();
+    } catch (e) {
+      if (msgEl) msgEl.innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`;
+    } finally { el.disabled = false; }
+  });
+  // 任意音声の音声アップロードダイアログ（1.4.9）
+  const reopenCustomDlg = i => {
+    const dlg = box.querySelector(`[data-part-custom-dlg="${i}"]`);
+    if (dlg && !dlg.open) dlg.showModal();
+  };
+  box.querySelectorAll("[data-part-custom-open]").forEach(el => el.onclick = () =>
+    reopenCustomDlg(Number(el.dataset.partCustomOpen)));
+  box.querySelectorAll("[data-part-custom-close]").forEach(el => el.onclick = () => {
+    const dlg = box.querySelector(`[data-part-custom-dlg="${el.dataset.partCustomClose}"]`);
+    if (dlg) dlg.close();
+  });
+  box.querySelectorAll("[data-part-custom-dlg]").forEach(dlg =>
+    dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); }));
+  box.querySelectorAll("[data-part-custom-file]").forEach(el => el.onchange = () => {
+    const [i, lang] = el.dataset.partCustomFile.split(":");
+    const q = formParts[Number(i)];
+    const f = el.files && el.files[0];
+    if (q && f) partPendingFiles.set(q.id + ":" + lang, f);
+    else if (q) partPendingFiles.delete(q.id + ":" + lang);
+  });
+  box.querySelectorAll("[data-part-custom-clear]").forEach(el => el.onclick = () => {
+    const [i, lang] = el.dataset.partCustomClear.split(":");
+    const q = formParts[Number(i)];
+    if (!q) return;
+    const audio = partAudioMap(q);
+    delete audio[lang];
+    q.audio = audio;
+    normalizeCustomPart(q);
+    partPendingFiles.delete(q.id + ":" + lang);
+    renderParts(); changed(); reopenCustomDlg(Number(i));
+  });
+  box.querySelectorAll("[data-part-custom-upload]").forEach(el => el.onclick = async () => {
+    const [i, lang] = el.dataset.partCustomUpload.split(":");
+    const idx = Number(i);
+    const q = formParts[idx];
+    if (!q) return;
+    const input = box.querySelector(`[data-part-custom-file="${i}:${lang}"]`);
+    const f = (input && input.files && input.files[0]) || partPendingFiles.get(q.id + ":" + lang);
+    const msgEl = box.querySelector(`[data-part-custom-msg="${i}:${lang}"]`);
+    el.disabled = true;
+    if (msgEl) msgEl.textContent = "アップロード中…";
+    try {
+      const d = await uploadFileToWorker(f);
+      partsDirty = true;
+      q.audio = { ...partAudioMap(q), [lang]: d.url };
+      normalizeCustomPart(q);
+      partPendingFiles.delete(q.id + ":" + lang);
+      renderParts(); changed(); reopenCustomDlg(idx);
     } catch (e) {
       if (msgEl) msgEl.innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`;
     } finally { el.disabled = false; }
@@ -2367,6 +2511,24 @@ function stopPartsPreview() {
   if (m && m.dataset.playing) { m.textContent = ""; delete m.dataset.playing; }
 }
 function previewPartsList(parts, company, onDone, rowIdx) {
+  // 任意音声は4言語分を日英中韓の順に展開して試聴する（1.4.9）
+  const expanded = [], expandedRows = [];
+  parts.forEach((q, i) => {
+    const ri = rowIdx ? rowIdx[i] : i;
+    if (q.kind === "custom") {
+      const audio = partAudioMap(q);
+      const langs = LANGS.map(([l]) => l).filter(l => audio[l]);
+      if (langs.length) {
+        for (const lang of langs) {
+          expanded.push({ ...q, lang, audioUrl: audio[lang] });
+          expandedRows.push(ri);
+        }
+        return;
+      }
+    }
+    expanded.push(q); expandedRows.push(ri);
+  });
+  parts = expanded; rowIdx = expandedRows;
   stopPartsPreview();
   const my = partsPreviewTok;
   const msg = $("partsPreviewMsg");
