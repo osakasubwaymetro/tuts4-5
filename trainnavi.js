@@ -1,4 +1,15 @@
-// trainnavi.js v1.16.24
+// trainnavi.js v1.16.25
+// 1.16.25: 停車中放送（ユーザー指示）。地点放送で手前駅＝次駅＝同駅名の
+//        ポイントを、その駅の停車中／発車前放送として扱う。登録項目は通常の
+//        地点放送と同じ（会社・路線・種別／行先条件・remainM・言語別／乗換
+//        音声・初期設定啓発）。区間放送（発車後／到着前）の割当や GPS 地点
+//        判定には入れず、その駅の発車前場面へ自動で割り当てる。複数登録
+//        された場合は remainM の大きい順（駅から遠い順）に続けて再生する。
+//        車掌モードでは発車前場面に出て手動／自動で再生でき、車掌モード外
+//        でも停車中・発車90秒前（鳴らし切れない時は発車直後）に自動再生する
+//        （保存設定が無い列車でも鳴る）。手動で選んだ発車前放送より、
+//        登録済みの停車中放送を優先する。旧単一 audioUrl の既存地点も
+//        そのまま再生できる。
 // 1.16.24: 保存設定が無い列車でも、日英分割音声（audioJaUrl/audioEnUrl）の
 //        地点放送を自動再生する（実機報告。PiPでフェーズ放送は鳴るのに
 //        地点放送だけ鳴らなかった）。従来は単一 audioUrl しか見ず、分割音声の
@@ -829,10 +840,15 @@
   // 登録音声があるものだけ。条件に合わなくなった選択は適用しない。
   function condPreCandidates(scene) {
     return { points: condSegmentPoints(scene.k),
+             stopPoints: condStopPoints(scene.k),
              spots: condAllSpots().filter(condSpotHasAudio) };
   }
   function condPreSelection(scene) {
     if (!scene || scene.kind !== "pre" || !nv.cond) return null;
+    // 停車中放送（手前駅＝次駅）は登録自体がその駅の発車前割当（1.16.25）。
+    // 端末側で手動選択した発車前放送より優先する。
+    const stopPoints = condStopPoints(scene.k);
+    if (stopPoints.length) return { type: "stop", points: stopPoints, point: stopPoints[0] };
     const sel = (nv.cond.pre || {})[scene.name];
     if (!sel) return null;
     if (sel.type === "point") {
@@ -857,8 +873,27 @@
   function condSegmentPoints(k) {
     if (!nv.ev || k < 0 || k + 1 >= nv.ev.length) return [];
     return (nv.points || [])
-      .filter(p => pointSegIndex(p) === k && pointCondOk(p, k))
+      .filter(p => !isStopPoint(p) && pointSegIndex(p) === k && pointCondOk(p, k))
       .sort((a, b) => (pointEffectiveRemainM(b, k) ?? -1) - (pointEffectiveRemainM(a, k) ?? -1));
+  }
+  // 停車中放送（1.16.25）: 手前駅と次駅が同じ駅名のポイント。
+  function isStopPoint(p) {
+    return !!(p && p.fromStation && p.toStation &&
+      normName(p.fromStation) === normName(p.toStation));
+  }
+  function pointStationIndex(p) {
+    if (!nv.ev || !p) return -1;
+    return nv.ev.findIndex(e => normName(e.name) === normName(p.fromStation));
+  }
+  function condStopPoints(k) {
+    if (!nv.ev || k < 0 || k >= nv.ev.length) return [];
+    return (nv.points || [])
+      .filter(p => isStopPoint(p) && pointStationIndex(p) === k && pointCondOk(p, k))
+      .sort((a, b) => {
+        const ra = typeof a.remainM === "number" && isFinite(a.remainM) ? a.remainM : -1;
+        const rb = typeof b.remainM === "number" && isFinite(b.remainM) ? b.remainM : -1;
+        return rb - ra;
+      });
   }
   // 場面に割り当てる地点放送。発車後（post:k）は区間 k の手前、到着前（arr:k）は
   // 区間 k-1 の後方。区間に1個だけなら到着前のみ。割り当てが無い場面は
@@ -867,7 +902,7 @@
   function condPointForScene(scene) {
     if (scene && scene.kind === "pre") {
       const sel = condPreSelection(scene);
-      return sel && sel.type === "point" ? sel.point : null;
+      return sel && (sel.type === "point" || sel.type === "stop") ? sel.point : null;
     }
     if (!scene || (scene.kind !== "post" && scene.kind !== "arr")) return null;
     const k = scene.kind === "post" ? scene.k : scene.k - 1;
@@ -894,6 +929,7 @@
       }
       const preSel = condPreSelection({ kind: "pre", k, name: nv.ev[k].name });
       if (preSel && preSel.type === "point") keys.add("point:" + preSel.point.id + ":" + k);
+      condStopPoints(k).forEach(p => keys.add("point:" + p.id + ":" + k));
     }
     return keys;
   }
@@ -1090,7 +1126,8 @@
   }
   // 日本語文が無い時の表示ラベル（路線・区間・種別／行先条件）。1.16.11
   function condPointLabel(point) {
-    const seg = point.fromStation && point.toStation ? `${point.fromStation}→${point.toStation}` : "";
+    const seg = isStopPoint(point) ? `${point.fromStation}（停車中）`
+      : point.fromStation && point.toStation ? `${point.fromStation}→${point.toStation}` : "";
     const cond = [...(point.types || []), ...(point.bounds || []).map(b => b + "行き")].join("・");
     return [point.route, seg].filter(Boolean).join(" ") + (cond ? `（${cond}）` : "");
   }
@@ -1107,18 +1144,21 @@
       return { ja: [], en: [], addedJa: condAddedItems(scene).filter(condItemAllowed).map(it => it.displayText || it.text).filter(Boolean) };
     }
     if (point) { // 地点放送の音源を使う場面（1.16.3）。扉開・乗り換え・言語選択は基本放送に適用しない
-      const jaText = point.textJa || point.text || "";
+      // 停車中放送が複数ある駅は、登録分を順に続けて再生する（1.16.25）
+      const preSel = scene.kind === "pre" ? condPreSelection(scene) : null;
+      const points = preSel && preSel.type === "stop" ? preSel.points : [point];
+      const jaText = points.map(pt => pt.textJa || pt.text || "").filter(Boolean).join(" ");
       const ja = jaText ? [jaText] : [];
       const addedJa = condAddedItems(scene).filter(condItemAllowed).map(it => it.displayText || it.text).filter(Boolean);
       // 表示は「日：日本語文」「英：日本語文」形式（1.16.10）。行は音声／
       // 区間がある言語だけ出し、文は全言語とも日本語文を使う
-      const avail = { ja: !!(point.audioUrl || point.audioJaUrl || jaText),
-                      en: !!(point.audioEnUrl || point.enStartSec),
-                      zh: !!(point.audioZhUrl || point.zhStartSec),
-                      ko: !!(point.audioKoUrl || point.koStartSec) };
+      const avail = { ja: points.some(pt => pt.audioUrl || pt.audioJaUrl || pt.textJa || pt.text),
+                      en: points.some(pt => pt.audioEnUrl || pt.enStartSec),
+                      zh: points.some(pt => pt.audioZhUrl || pt.zhStartSec),
+                      ko: points.some(pt => pt.audioKoUrl || pt.koStartSec) };
       const disp = jaText || condPointLabel(point);
       const texts = disp ? { ja: disp, en: disp, zh: disp, ko: disp } : null;
-      return { ja, en: [], point, texts, avail, addedJa };
+      return { ja, en: [], point, points, texts, avail, addedJa };
     }
     const type = (nv.meta && nv.meta.type) || "普通";
     const bound = (nv.meta && nv.meta.bound) || (nv.ev.length ? nv.ev[nv.ev.length - 1].name : "");
@@ -1354,11 +1394,19 @@
         const sel = (nv.cond.pre || {})[scene.name] || null;
         const cand = condPreCandidates(scene);
         const btn = (v, label, on) => `<button type="button" class="${on ? "on" : ""}" data-act="preset" data-v="${esc(v)}">${esc(label)}</button>`;
-        preSel = `<div class="ta-optrow"><span class="lbl">発車前放送</span>
-          <div class="ta-presel">${btn("none", "なし", !sel)}
-          ${cand.points.map(pt => btn("point:" + pt.id, condPointLabel(pt) || pt.id, !!sel && sel.type === "point" && String(sel.id) === String(pt.id))).join("")}
-          ${cand.spots.map(sp => btn("spot:" + sp.id, sp.name, !!sel && sel.type === "spot" && String(sel.id) === String(sp.id))).join("")}
-          </div></div>`;
+        if (cand.stopPoints.length) {
+          // 停車中放送は管理ページ登録で割り当て済み（1.16.25）。ここでは選べない。
+          preSel = `<div class="ta-optrow"><span class="lbl">発車前放送</span>
+            <div class="ta-presel">${cand.stopPoints.map(pt =>
+              `<button type="button" class="on" disabled>${esc(condPointLabel(pt) || pt.id)}</button>`).join("")}
+            </div></div>`;
+        } else {
+          preSel = `<div class="ta-optrow"><span class="lbl">発車前放送</span>
+            <div class="ta-presel">${btn("none", "なし", !sel)}
+            ${cand.points.map(pt => btn("point:" + pt.id, condPointLabel(pt) || pt.id, !!sel && sel.type === "point" && String(sel.id) === String(pt.id))).join("")}
+            ${cand.spots.map(sp => btn("spot:" + sp.id, sp.name, !!sel && sel.type === "spot" && String(sel.id) === String(sp.id))).join("")}
+            </div></div>`;
+        }
       }
       opts = preSel + `
       <div class="ta-optrow"><span class="lbl">扉開スポット放送</span>
@@ -1573,7 +1621,8 @@
     condPlayItems(items, my, () => condPlayAdded(scene, my, played));
   }
   async function condPlayPoint(scene, script, my) {
-    const plan = condPointPlan(scene, script.point);
+    const plan = (script.points && script.points.length ? script.points : [script.point])
+      .flatMap(pt => condPointPlan(scene, pt));
     if (!plan.length) { // 音源も文も無い時は従来の合成文へ
       const fallback = condScript(scene, true);
       condSetNowSegs(condSyntheticSegs(fallback));
@@ -2227,7 +2276,8 @@
       const j = lo + ((c - lo + q) % m); // 今の区間から先へ。最後まで行ったら、開始位置の区間まで戻る（その手前は作らない）
       ["depart", "brake", "pfend", "mid"].forEach(ph => (partsFor(ph, ev[j + 1].name, cars) || []).forEach(add));
       // 地点トリガー音声の読み上げ文も先に作る（既存ファイルがある分は不要）
-      (nv.points || []).forEach(p => { if (!p.audioUrl && p.text && pointSegIndex(p) === j) add(p.text); });
+      (nv.points || []).forEach(p => { if (!p.audioUrl && p.text &&
+        (pointSegIndex(p) === j || (isStopPoint(p) && pointStationIndex(p) === j))) add(p.text); });
     }
     return out;
   }
@@ -2625,6 +2675,7 @@
   // GPS 残り距離で見た発火位置は remainM＋（号車−1）×20m（後ろの号車ほど GPS 残りが大きい時点で鳴る）。
   const pointThreshold = (remainM, carPos) => remainM;
   function pointSegIndex(p) { // この列車でポイントの区間が何番目の区間か（無ければ -1）
+    if (isStopPoint(p)) return -1; // 停車中放送は区間放送ではない（1.16.25）
     const ev = nv.ev; if (!ev) return -1;
     for (let k = 0; k + 1 < ev.length; k++) {
       if (normName(ev[k].name) === normName(p.fromStation) && normName(ev[k + 1].name) === normName(p.toStation)) return k;
@@ -2683,13 +2734,23 @@
       const d = await r.json();
       if (nv.token !== token || !nv.stops) return;
       const next = (Array.isArray(d.points) ? d.points : [])
-        .filter(p => p && p.enabled !== false && (p.text || p.textJa || p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl) && pointRouteOk(p, nv.meta || {}) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
+        .filter(p => {
+          if (!p || p.enabled === false) return false;
+          if (!(p.text || p.textJa || p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl)) return false;
+          if (!pointRouteOk(p, nv.meta || {})) return false;
+          if (isStopPoint(p)) { // 停車中放送はその駅が停車駅にあれば有効（1.16.25）
+            const k = pointStationIndex(p);
+            return k >= 0 && pointCondOk(p, k);
+          }
+          const k = pointSegIndex(p);
+          return k >= 0 && pointCondOk(p, k);
+        });
       const sig = JSON.stringify(next);
       const changed = sig !== nv.pointSig;
       // 初回読み込み後に初めて現れたポイントは「新規」として扱う（通過直後でも鳴らせるように）
       const fresh = nv.pointsLoaded ? next.filter(p => !nv.pointSeen.has(String(p.id))) : [];
       next.forEach(p => nv.pointSeen.add(String(p.id)));
-      fresh.forEach(p => nv.pointFresh.add("point:" + p.id + ":" + pointSegIndex(p)));
+      fresh.forEach(p => { if (!isStopPoint(p)) nv.pointFresh.add("point:" + p.id + ":" + pointSegIndex(p)); });
       nv.points = next;
       nv.condConfig = (d && d.condConfig) || null; // 会社別設定（再生順・扉パーツ・スポット。1.16.9）
       nv.pointSig = sig;
@@ -2867,7 +2928,8 @@
     const sel = condPreSelection(scene);
     if (!sel) return null;
     let items;
-    if (sel.type === "point") items = condPointPlan(scene, sel.point);
+    if (sel.type === "stop") items = sel.points.flatMap(pt => condPointPlan(scene, pt));
+    else if (sel.type === "point") items = condPointPlan(scene, sel.point);
     else {
       const langs = COND_LANGS.some(([k]) => nv.cond.langs[k]) ? nv.cond.langs
         : { ja: true, en: false, zh: false, ko: false };
@@ -2877,10 +2939,14 @@
     return items.filter(condItemAllowed).length ? items : null;
   }
   function checkPreAuto(loc) {
-    if (!nv.voiceOn || !nv.cond || nv.cond.on || nv.condWanted || !nv.cond.restored) return;
+    if (!nv.voiceOn || !nv.cond || nv.cond.on || nv.condWanted) return;
     if (!loc || !nv.ev || loc.k >= nv.ev.length - 1) return;
     const k = loc.k, scene = condSceneById("pre:" + k);
-    if (!scene || !condPreSelection(scene)) return;
+    const sel = scene ? condPreSelection(scene) : null;
+    if (!scene || !sel) return;
+    // 手動選択の発車前放送は保存設定がある時だけ。登録済みの停車中放送は
+    // 保存設定が無い列車でも自動再生する（1.16.25）。
+    if (!nv.cond.restored && sel.type !== "stop") return;
     const key = "pre:" + k;
     if (nv.spoken.has(key)) return;
     let due = false;
@@ -2952,7 +3018,7 @@
     checkPreAuto(loc); // 発車前放送（保存設定・車掌モード外。1.16.22）
     if (!(nv.points || []).length) return;
     if (loc.kind === "stop" || loc.kind === "wait") { // 手前駅に停車中から armed にする（区間開始直後の地点でも拾う。1.14.6）
-      for (const p of nv.points) if (pointSegIndex(p) === loc.k) nv.pointArmed.add("point:" + p.id + ":" + loc.k);
+      for (const p of nv.points) if (!isStopPoint(p) && pointSegIndex(p) === loc.k) nv.pointArmed.add("point:" + p.id + ":" + loc.k);
       return;
     }
     if (loc.kind !== "run") return;
@@ -2968,7 +3034,7 @@
     // 区間が変わったら、前の区間の保留は捨てる
     nv.pointPending = nv.pointPending.filter(x => x.k === k && x.key !== prePointKey && !(condAssigned && condAssigned.has(x.key)));
     for (const p of nv.points) {
-      if (pointSegIndex(p) !== k || !pointCondOk(p, k)) continue;
+      if (isStopPoint(p) || pointSegIndex(p) !== k || !pointCondOk(p, k)) continue;
       const key = "point:" + p.id + ":" + k;
       if (nv.spoken.has(key) || nv.pointPending.some(x => x.key === key)) continue;
       let remainM = (typeof p.remainM === "number" && isFinite(p.remainM)) ? p.remainM : null;
@@ -3303,7 +3369,10 @@
         return (Array.isArray(d.points) ? d.points : []).some(p =>
           p && p.enabled !== false &&
           (p.text || p.textJa || p.audioUrl || p.audioJaUrl || p.audioEnUrl || p.audioZhUrl || p.audioKoUrl) &&
-          pointRouteOk(p, meta) && pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p)));
+          pointRouteOk(p, meta) &&
+          (isStopPoint(p)
+            ? pointStationIndex(p) >= 0 && pointCondOk(p, pointStationIndex(p))
+            : pointSegIndex(p) >= 0 && pointCondOk(p, pointSegIndex(p))));
       } finally {
         nv.ev = prevEv; nv.stops = prevStops; nv.meta = prevMeta;
       }
@@ -3317,5 +3386,5 @@
       if (b && ok && Number(b.dataset.idx) === idx) b.style.display = "";
     });
   };
-  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel, _normGain: normGain, _condRange: condRange, _condAvailableFor: condAvailableFor, _condSaveSettings: condSaveSettings, _condRestoreSettings: condRestoreSettings, _condCfgKeys: condCfgKeys, _condPreSelection: condPreSelection, _condPreAutoItems: condPreAutoItems, _condSceneForPoint: condSceneForPoint, _condTransfer: condTransfer, _condAutoCheck: condAutoCheck, _condOpenScene: condOpenScene };
+  window.TrainNavi = { _locate: locate, _tts: tts, _ttsWanted: ttsWanted, _say: say, open, close: closeNavi, _buildEvents: buildEvents, _onFix: onFix, _state: nv, _drawPip: drawPip, _sim: () => nv.sim, _coordCache: coordCache, _checkPoints: checkPoints, _pointCondOk: pointCondOk, _pointThreshold: pointThreshold, _pointSegIndex: pointSegIndex, _loadPoints: loadPoints, _pointAudioUrl: pointAudioUrl, _condScenes: condScenes, _condAutoIdx: condAutoIdx, _condScript: condScript, _condEstimate: condEstimate, _condPointForScene: condPointForScene, _condSegmentPoints: condSegmentPoints, _condAssignedPointKeys: condAssignedPointKeys, _condHasPoints: condHasPoints, _condShowNow: condShowNow, _condPointPlan: condPointPlan, _condOrder: condOrder, _condAllSpots: condAllSpots, _condSpotItems: condSpotItems, _condAddedItems: condAddedItems, _condPointLabel: condPointLabel, _normGain: normGain, _condRange: condRange, _condAvailableFor: condAvailableFor, _condSaveSettings: condSaveSettings, _condRestoreSettings: condRestoreSettings, _condCfgKeys: condCfgKeys, _condPreSelection: condPreSelection, _isStopPoint: isStopPoint, _condStopPoints: condStopPoints, _pointStationIndex: pointStationIndex, _condPreAutoItems: condPreAutoItems, _condSceneForPoint: condSceneForPoint, _condTransfer: condTransfer, _condAutoCheck: condAutoCheck, _condOpenScene: condOpenScene };
 })();

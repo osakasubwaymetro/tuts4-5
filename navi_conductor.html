@@ -4,7 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.6 -->
+<!-- version: 1.4.7 -->
+<!-- 1.4.7: 停車中放送＋音声登録UI整理（ユーザー指示、trainnavi.js
+     1.16.25）。手前駅＝次駅＝同駅名で登録すると、その駅の停車中／
+     発車前放送になる（項目は通常どおり。remainM はピンからその駅まで）。
+     言語別音声の常時表示欄は廃止し、日本語文の下の「音声アップロード」
+     ボタンから開くダイアログで各言語パーツを入れる形にした（本編・乗換・
+     扉開案内・会社別スポット共通。既存の入力・選択中ファイルは保持）。
+     旧単一音声ファイル欄と言語開始位置欄は非表示にし、新規追加は不可。
+     既存ポイントの audioUrl と開始フラグは編集・保存でもそのまま保持し、
+     再生も従来どおり。初期設定啓発の選択はチェックチップをやめ、車掌
+     タブの「スポット放送を追加」と同じ、追加ボタン＋カテゴリタブ＋
+     マゼンタのスポットボタンで選ぶUIにした（選択済みは削除ボタン付きで
+     一覧表示。音声未登録の選択済みも外せる）。データ形式は変更なし。 -->
 <!-- 1.4.6: スポット放送の内蔵文を削除（ユーザー指示、trainnavi.js
      1.16.21）。初期設定啓発の選択肢は登録音声のあるスポットだけ出し、
      音声未登録の内蔵項目は出さない。選択済みで音声が無いものは
@@ -140,13 +152,31 @@ tr.editing td{background:rgba(230,126,34,.14)}
 .langbox{border:1px solid var(--bd);border-radius:8px;padding:8px;margin-top:8px}
 .langbox h3{font-size:13px;margin:0 0 4px}
 .langbox textarea{width:100%;min-height:44px;resize:vertical}
+dialog.audiodlg{border:1px solid var(--bd);border-radius:12px;background:var(--card);color:var(--tx);width:min(640px,94vw);max-height:88vh;padding:14px}
+dialog.audiodlg::backdrop{background:rgba(0,0,0,.45)}
+dialog.audiodlg h2{font-size:15px;margin:0}
+.dlghead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.audiostate{margin-left:8px}
+.spotadd{background:#d9043d;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer}
+.spotselected{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.spotitem{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--bd);border-radius:6px;padding:4px 6px 4px 10px;background:var(--bg)}
+dialog.spotdlg{border:0;border-radius:12px;background:#d9043d;color:#fff;width:min(680px,94vw);max-height:88vh;padding:16px}
+dialog.spotdlg::backdrop{background:rgba(0,0,0,.45)}
+dialog.spotdlg h2{font-size:17px;margin:0;color:#fff}
+.spottabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.spottabs button{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.7);border-radius:6px;padding:6px 12px;cursor:pointer}
+.spottabs button.on{background:#fff;color:#d9043d;font-weight:700}
+.spotgrid{display:flex;flex-wrap:wrap;gap:8px}
+.spotgrid button{background:#fff;color:#d9043d;border:0;border-radius:6px;padding:10px 14px;font-weight:600;cursor:pointer}
+.spotgrid button:disabled{opacity:.45;cursor:default}
+.spotdlg .dlghead button{background:#fff;color:#d9043d;border:0;border-radius:6px;padding:6px 12px;cursor:pointer}
 </style>
 </head>
 <body>
 <main id="app">
 <div class="card">
   <h2>車内放送（車掌モード）</h2>
-  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。音声は2通りの入れ方ができます。(1) 日本語・英語・中国語・韓国語をそれぞれ別ファイルで「言語別音声」に追加する。(2) セット音声1本を上げて「言語開始位置」に「ここからは英語／中国語／韓国語」の秒数を入れる。どちらも車掌画面の放送言語ON/OFFで、ONの言語だけ鳴ります。まず日本語で文を入れて、各言語の音声を追加してください。再生中は「日：日本語文」「英：日本語文」のように、言語ラベル＋日本語文が車掌画面に表示されます。区間音声は本編（日本語・英語・中国語・韓国語）に加えて乗換（乗換日本語・乗換英語・乗換中国語・乗換韓国語）と初期設定啓発（スポット放送から選択）も付けられます。再生順・扉開案内パーツ・スポット放送の内容は「5. 会社別設定」で会社ごとに設定します。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
+  <div class="mut">車掌モードのタブレットで鳴らす車内放送（発車後／到着前）の追加ページです。同じ区間に2個登録すると手前（次駅から遠い方）が発車後、後方が到着前になり、1個だけなら到着前のみになります。手前駅と次駅を同じ駅名にすると、その駅の停車中放送（発車前放送）として登録できます。音声は日本語文の下の「音声アップロード」ボタンから開くダイアログで、日本語・英語・中国語・韓国語をそれぞれ別ファイルで追加します。車掌画面の放送言語ON/OFFで、ONの言語だけ鳴ります。まず日本語で文を入れて、各言語の音声を追加してください。再生中は「日：日本語文」「英：日本語文」のように、言語ラベル＋日本語文が車掌画面に表示されます。区間音声は本編（日本語・英語・中国語・韓国語）に加えて乗換（乗換日本語・乗換英語・乗換中国語・乗換韓国語）と初期設定啓発（スポット放送から選択）も付けられます。再生順・扉開案内パーツ・スポット放送の内容は「5. 会社別設定」で会社ごとに設定します。地点で自動再生する放送は <a href="navi_points.html">地点放送ページ</a> で登録します。データは共通（navi-points.json）です。</div>
 </div>
 
 <div class="card">
@@ -160,7 +190,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
 
 <div class="card">
   <h2>2. マップで地点を打つ</h2>
-  <div class="mut">マップをクリック（タップ）すると、その位置が音声を流す地点になります。方向は「手前駅 → 次駅」の順で決まります（逆方向で鳴らしたい時は、手前駅と次駅を入れ替えたポイントを別に登録してください）。</div>
+  <div class="mut">マップをクリック（タップ）すると、その位置が音声を流す地点になります。方向は「手前駅 → 次駅」の順で決まります（逆方向で鳴らしたい時は、手前駅と次駅を入れ替えたポイントを別に登録してください）。手前駅と次駅を同じ駅名にすると、その駅の停車中放送になります。</div>
   <div id="map" style="margin-top:8px"></div>
   <div id="pinMsg" class="mut" style="margin-top:6px">まだ地点が選ばれていません</div>
 </div>
@@ -176,9 +206,9 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div style="flex:0 0 auto"><label style="margin:0"><input type="checkbox" id="fShowAll"> 全会社・全路線を表示</label></div>
   </div>
   <div class="row">
-    <div><label>手前駅（この駅を出たあと）</label><select id="fFrom" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
+    <div><label>手前駅（この駅を出たあと。次駅と同じ駅名で停車中放送）</label><select id="fFrom" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
     <div style="flex:0 0 auto"><label>&nbsp;</label><button class="sub" id="btnSwapStations" type="button" title="手前駅と次駅を入れ替え">⇄</button></div>
-    <div><label>次駅（この駅の手前で鳴る）</label><select id="fTo" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
+    <div><label>次駅（この駅の手前で鳴る。手前駅と同じ駅名で停車中放送）</label><select id="fTo" style="width:100%"><option value="">（路線を選んでください）</option></select></div>
   </div>
   <div class="row">
     <div><label>種別条件（任意。未選択なら全種別で再生。複数選択可）</label><div class="condbox" id="fTypes"><span class="mut">路線を選ぶと候補が出ます</span></div></div>
@@ -188,18 +218,22 @@ tr.editing td{background:rgba(230,126,34,.14)}
   <div class="row">
     <div style="flex:2 1 260px"><label>日本語の文（まずこれを入れてください。再生表示と読み上げに使います。音声だけの時は空でも可）</label><textarea id="fText" placeholder="例: まもなく、○○、○○です。お出口は左側です" style="width:100%;min-height:44px;resize:vertical"></textarea></div>
   </div>
-  <div class="row">
-    <div style="flex:2 1 260px"><label>音声ファイル（任意。あれば合成より優先。mp3 / m4a / wav / ogg / aac、8MBまで。アップロードするとCloudflareに保存されます）</label>
+  <!-- 旧単一音声ファイル欄は 1.4.7 で非表示・新規追加不可。既存ポイントの
+       audioUrl は formAudioUrl に保持して保存・再生を維持する -->
+  <div class="row" hidden aria-hidden="true" style="display:none">
+    <div style="flex:2 1 260px"><label>音声ファイル（旧形式・新規追加不可）</label>
       <div class="row" style="align-items:center">
-        <div style="flex:1 1 200px"><input id="fAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
-        <div style="flex:0 0 auto"><button class="sub" id="btnUpload" type="button">アップロード</button></div>
+        <div style="flex:1 1 200px"><input id="fAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%" disabled></div>
+        <div style="flex:0 0 auto"><button class="sub" id="btnUpload" type="button" disabled>アップロード</button></div>
       </div>
       <div class="mut" id="audioMsg">音声ファイルは未設定です</div>
     </div>
+  </div>
+  <div class="row">
     <div style="flex:0 0 auto"><label><input type="checkbox" id="fEnabled" checked> 有効</label></div>
   </div>
   <div class="row">
-    <div style="flex:2 1 260px"><label>各言語の音声（任意。言語ごとに自由に追加できます。音声はmp3 / m4a / wav / ogg / aac、8MBまで。言語別音声がある言語は、セット音声のその言語区間より優先されます。言語開始位置が未設定のセット音声は日本語として扱われます）</label>
+    <div style="flex:2 1 260px"><label>各言語の音声（任意）</label>
       <div class="langbox">
         <h3>日本語</h3>
         <div class="row" style="align-items:center">
@@ -235,7 +269,7 @@ tr.editing td{background:rgba(230,126,34,.14)}
     </div>
   </div>
   <div class="row">
-    <div style="flex:2 1 260px"><label>乗換（任意。まず乗換の日本語の文を入れて、各言語の音声を追加してください。本編の次に、同じ言語の乗換が鳴ります。未登録の言語は飛ばします）</label>
+    <div style="flex:2 1 260px"><label>乗換（任意。本編の次に、同じ言語の乗換が鳴ります。未登録の言語は飛ばします）</label>
       <div class="langbox">
         <h3>乗換日本語</h3>
         <div class="row" style="align-items:center">
@@ -274,35 +308,37 @@ tr.editing td{background:rgba(230,126,34,.14)}
   </div>
   <div class="row">
     <div style="flex:2 1 260px"><label>初期設定啓発（任意。会社別スポット放送から選ぶと、扉開案内の次に同じ言語で鳴ります。スポットの追加は下の「5. 会社別設定」で）</label>
-      <div class="condbox" id="fSpotIds"><span class="mut">会社を選ぶと、その会社のスポット放送が出ます</span></div>
+      <div id="fSpotIds"><span class="mut">会社を選ぶと、その会社のスポット放送が出ます</span></div>
     </div>
   </div>
-  <div class="row">
-    <div style="flex:2 1 260px"><label>言語開始位置（秒。セット音声の「ここからは英語／中国語／韓国語」の位置。空欄の言語は区間なし。全部空欄なら分割なし＝常に最後まで再生。新しい音声ファイルを上げると外れます）</label>
+  <!-- 言語開始位置（旧セット音声用）は 1.4.7 で非表示。既存フラグ値は
+       入力欄に保持して保存で消さない -->
+  <div class="row" hidden aria-hidden="true" style="display:none">
+    <div style="flex:2 1 260px"><label>言語開始位置（旧形式・新規設定不可）</label>
       <div class="row" style="align-items:center">
         <div style="flex:1 1 220px"><audio id="fAudioPreview" controls preload="metadata" style="width:100%;display:none"></audio></div>
         <div style="flex:0 0 auto" id="previewDl"></div>
       </div>
       <div class="row" style="margin-top:4px;align-items:center">
         <div style="flex:0 0 70px">英語開始</div>
-        <div style="flex:0 0 110px"><input id="fEnStart" type="number" min="0" step="0.1" placeholder="例: 24.5" style="width:100%"></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnSet" type="button">試聴位置を設定</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnPlay" type="button">ここから再生</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnClear" type="button">解除</button></div>
+        <div style="flex:0 0 110px"><input id="fEnStart" type="number" min="0" step="0.1" placeholder="例: 24.5" style="width:100%" disabled></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnSet" type="button" disabled>試聴位置を設定</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnPlay" type="button" disabled>ここから再生</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnEnClear" type="button" disabled>解除</button></div>
       </div>
       <div class="row" style="margin-top:4px;align-items:center">
         <div style="flex:0 0 70px">中国語開始</div>
-        <div style="flex:0 0 110px"><input id="fZhStart" type="number" min="0" step="0.1" placeholder="例: 48.0" style="width:100%"></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhSet" type="button">試聴位置を設定</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhPlay" type="button">ここから再生</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhClear" type="button">解除</button></div>
+        <div style="flex:0 0 110px"><input id="fZhStart" type="number" min="0" step="0.1" placeholder="例: 48.0" style="width:100%" disabled></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhSet" type="button" disabled>試聴位置を設定</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhPlay" type="button" disabled>ここから再生</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnZhClear" type="button" disabled>解除</button></div>
       </div>
       <div class="row" style="margin-top:4px;align-items:center">
         <div style="flex:0 0 70px">韓国語開始</div>
-        <div style="flex:0 0 110px"><input id="fKoStart" type="number" min="0" step="0.1" placeholder="例: 72.0" style="width:100%"></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoSet" type="button">試聴位置を設定</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoPlay" type="button">ここから再生</button></div>
-        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoClear" type="button">解除</button></div>
+        <div style="flex:0 0 110px"><input id="fKoStart" type="number" min="0" step="0.1" placeholder="例: 72.0" style="width:100%" disabled></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoSet" type="button" disabled>試聴位置を設定</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoPlay" type="button" disabled>ここから再生</button></div>
+        <div style="flex:0 0 auto"><button class="sub sm" id="btnKoClear" type="button" disabled>解除</button></div>
       </div>
       <div class="mut" id="enMsg"></div>
     </div>
@@ -464,6 +500,13 @@ tr.editing td{background:rgba(230,126,34,.14)}
     <div class="mut" id="cfgSaveMsg">扉パーツ・再生順だけでも保存できます。スポットフォームが未入力なら無視します。</div>
   </div>
 </div>
+<dialog class="spotdlg" id="spotPickDlg" aria-label="スポット放送選択">
+  <div class="dlghead"><h2>スポット放送選択</h2>
+    <button type="button" id="btnSpotPickClose">閉じる</button></div>
+  <div class="spottabs" id="spotPickTabs"></div>
+  <div class="spotgrid" id="spotPickGrid"></div>
+  <div id="spotPickMsg" style="margin-top:10px;font-size:13px"></div>
+</dialog>
 </main>
 <div id="gate" hidden>このページは運営アカウント専用です。</div>
 
@@ -709,7 +752,7 @@ function renderMarkers() {
     if (!vis.some(p => p.id === id)) { m.remove(); pointMarkers.delete(id); }
   }
   for (const p of vis) {
-    const label = `${p.route} ${p.fromStation}→${p.toStation}${p.enabled ? "" : "（無効）"}`;
+    const label = `${p.route} ${p.fromStation === p.toStation ? p.fromStation + "（停車中）" : p.fromStation + "→" + p.toStation}${p.enabled ? "" : "（無効）"}`;
     if (pointMarkers.has(p.id)) {
       pointMarkers.get(p.id).setLatLng([p.lat, p.lon]).bindTooltip(label);
     } else {
@@ -734,7 +777,7 @@ function renderList() {
   $("tbl").innerHTML = "<tr><th>会社</th><th>路線</th><th>区間（方向）</th><th>次駅まで</th><th>条件（種別 / 行先）</th><th>読み上げ文 / 音声ファイル</th><th>状態</th><th></th></tr>" +
     vis.map(p => `<tr${p.id === editingId ? ' class="editing"' : ""}>
       <td>${esc(p.company)}</td><td>${esc(p.route)}</td>
-      <td>${esc(p.fromStation)} → ${esc(p.toStation)}</td>
+      <td>${p.fromStation === p.toStation ? esc(p.fromStation) + "（停車中）" : esc(p.fromStation) + " → " + esc(p.toStation)}</td>
       <td>${p.remainM == null ? "未計算" : Math.round(p.remainM) + "m"}</td>
       <td>${esc([].concat(p.types || []).join("、") || "—")} / ${esc([].concat(p.bounds || []).join("、") || "—")}</td>
       <td>${esc(p.textJa || p.text)}${p.audioUrl ? `<br><span class="mut">${esc(p.audioUrl)}</span>${dlBtnHtml(p.audioUrl, `${p.route}_${p.fromStation}_${p.toStation}_セット音声`)}` : ""}${LANGS.filter(([k, cap]) => p["audio" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">${label}音声: ${esc(p["audio" + cap + "Url"])}</span>${dlBtnHtml(p["audio" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_${label}`)}`).join("")}${p.textTransferJa ? `<br><span class="mut">乗換の日本語文: ${esc(p.textTransferJa)}</span>` : ""}${LANGS.filter(([k, cap]) => p["audioTransfer" + cap + "Url"]).map(([k, cap, label]) => `<br><span class="mut">乗換${label}音声: ${esc(p["audioTransfer" + cap + "Url"])}</span>${p["audioTransfer" + cap + "Url"] ? dlBtnHtml(p["audioTransfer" + cap + "Url"], `${p.route}_${p.fromStation}_${p.toStation}_乗換${label}`) : ""}`).join("")}${p.spotIds && p.spotIds.length ? `<br><span class="mut">初期設定啓発: ${esc(p.spotIds.join("、"))}</span>` : ""}${p.enStartSec ? `<br><span class="mut">英語開始 ${esc(p.enStartSec)}秒</span>` : ""}${p.zhStartSec ? `<br><span class="mut">中国語開始 ${esc(p.zhStartSec)}秒</span>` : ""}${p.koStartSec ? `<br><span class="mut">韓国語開始 ${esc(p.koStartSec)}秒</span>` : ""}</td>
@@ -836,13 +879,13 @@ $("tbl").addEventListener("click", e => {
 /* ---------- 音声ファイル（アップロード方式 1.2.0） ---------- */
 function setFormAudio(url, label) {
   formAudioUrl = url || "";
+  // 旧単一音声は非表示・新規追加不可（1.4.7）。既存値は保持するだけで、
+  // 外すボタンも出さない（編集・保存で勝手に消えないように）。
   $("audioMsg").innerHTML = formAudioUrl
-    ? `<span class="ok">設定中:</span> ${esc(label || formAudioUrl)}${dlBtnHtml(formAudioUrl, formSectionBase() + "_セット音声")} <button class="sm sub" id="btnAudioClear" type="button">外す</button>`
+    ? `<span class="ok">設定中:</span> ${esc(label || formAudioUrl)}`
     : "音声ファイルは未設定です";
   const pd = $("previewDl");
-  if (pd) pd.innerHTML = formAudioUrl ? dlBtnHtml(formAudioUrl, formSectionBase() + "_セット音声") : "";
-  const b = $("btnAudioClear");
-  if (b) b.onclick = () => { $("fAudioFile").value = ""; setFormAudio(""); };
+  if (pd) pd.innerHTML = "";
   const pv = $("fAudioPreview");
   if (pv) {
     if (formAudioUrl) { pv.src = pointAudioUrl(formAudioUrl); pv.style.display = ""; }
@@ -871,6 +914,7 @@ async function uploadFileToWorker(f) {
   return d;
 }
 async function uploadAudioFile() {
+  throw new Error("旧単一音声ファイルの新規追加はできません（言語別音声を使ってください）");
   const f = $("fAudioFile").files && $("fAudioFile").files[0];
   const d = await uploadFileToWorker(f);
   setFormAudio(d.url, `${f.name}（${(d.size / 1024).toFixed(0)}KB${d.unchanged ? "・保存済み" : ""}）`);
@@ -967,7 +1011,7 @@ function updateModeUI() {
   const p = editingId ? points.find(x => x.id === editingId) : null;
   if (p) {
     $("modeMsg").className = "modeEdit";
-    $("modeMsg").textContent = `編集中：${p.company} ${p.route} ${p.fromStation} → ${p.toStation}（ボタンでこのポイントを更新します。新しく登録したい時は「入力をクリア（新規）」を押してください）`;
+    $("modeMsg").textContent = `編集中：${p.company} ${p.route} ${p.fromStation === p.toStation ? p.fromStation + "（停車中）" : p.fromStation + " → " + p.toStation}（ボタンでこのポイントを更新します。新しく登録したい時は「入力をクリア（新規）」を押してください）`;
     $("btnAdd").textContent = "この内容で一覧を更新（編集中）";
   } else {
     editingId = null;
@@ -1053,14 +1097,9 @@ $("btnAdd").onclick = async () => {
   const msg = t => { $("formMsg").innerHTML = `<span class="ngt">${esc(t)}</span>`; };
   if (!pin) return msg("先にマップで地点を打ってください");
   if (!company || !route || !fromStation || !toStation) return msg("会社・路線・手前駅・次駅を選んでください");
-  if (fromStation === toStation) return msg("手前駅と次駅が同じです");
   $("btnAdd").disabled = true;
-  // ファイルを選んだまま未アップロードなら、先にアップロードしてから追加する
-  if ($("fAudioFile").files && $("fAudioFile").files[0]) {
-    $("formMsg").textContent = "音声ファイルをアップロード中…";
-    try { audioUrl = await uploadAudioFile(); }
-    catch (e) { $("btnAdd").disabled = false; return msg("アップロード失敗: " + e.message); }
-  }
+  // 旧単一音声は新規追加不可（1.4.7）。既存ポイントの audioUrl は
+  // formAudioUrl のまま保持する。
   // 言語別音声も、ファイルを選んだまま未アップロードなら先に上げる（1.2.0）
   for (const [lang, cap, name] of LANGS) {
     if ($("fAudio" + cap + "File").files && $("fAudio" + cap + "File").files[0]) {
@@ -1083,7 +1122,7 @@ $("btnAdd").onclick = async () => {
   const langText = { ja: text, ...formLangText };
   if (!text && !audioUrl && !LANGS.some(([lang]) => langAudio[lang])) {
     $("btnAdd").disabled = false;
-    return msg("日本語の文・音声ファイル・各言語音声のどれかを入れてください");
+    return msg("日本語の文・各言語音声のどれかを入れてください");
   }
   const flagVal = id => { const r = $(id).value.trim(); return r === "" ? null : Number(r); };
   const enStartSec = flagVal("fEnStart"), zhStartSec = flagVal("fZhStart"), koStartSec = flagVal("fKoStart");
@@ -1093,7 +1132,7 @@ $("btnAdd").onclick = async () => {
     }
   }
   if ((enStartSec !== null || zhStartSec !== null || koStartSec !== null) && !audioUrl) {
-    $("btnAdd").disabled = false; return msg("言語開始位置は音声ファイルがある時だけ設定できます");
+    $("btnAdd").disabled = false; return msg("言語開始位置は旧音声ファイルがある時だけ設定できます");
   }
   let remainM = null, note = "";
   try {
@@ -1108,9 +1147,9 @@ $("btnAdd").onclick = async () => {
         note = `次駅「${toStation}」の座標候補が${Math.round(d / 1000)}km先しか無かったので、残り距離は再生側で計算します`;
       } else {
         remainM = d;
-        note = `次駅まで約${remainM}m`;
+        note = fromStation === toStation ? `停車中放送（${toStation}まで約${remainM}m）` : `次駅まで約${remainM}m`;
       }
-    } else note = "次駅の座標が取れなかったので、残り距離は再生側で計算します";
+    } else note = "駅の座標が取れなかったので、残り距離は再生側で計算します";
   } catch (e) { note = "次駅の座標取得に失敗（残り距離は再生側で計算します）"; }
   const prev = editingId ? points.find(x => x.id === editingId) : null;
   const p = {
@@ -1205,7 +1244,7 @@ async function savePoints(auto) {
     // 検証エラーの詳細を「何件目のどのポイントの何が悪いか」に直す（1.3.1）
     const reasonJa = {
       bad_point: "ポイントの形式が不正", bad_id: "IDが無い／重複",
-      bad_segment: "路線・手前駅・次駅が未入力か手前駅＝次駅",
+      bad_segment: "路線・手前駅・次駅が未入力",
       bad_latlon: "地点の座標が不正", bad_remain: "残り距離が範囲外",
       no_audio: "読み上げ文も音声ファイルも無い", bad_audio_url: "音声URLが不正",
       remain_cleared: "残り距離が範囲外だったので未計算にして保存（再生側で計算）",
@@ -1587,10 +1626,11 @@ function spotAudioLabel(audio) {
   const langs = LANGS.filter(([lang]) => audio && audio[lang]).map(([, , name]) => name);
   return langs.length ? `（音声登録済み：${langs.join("・")}）` : "";
 }
-function renderSpotIdChoices() {
-  const box = $("fSpotIds");
+const SPOT_TABS = [["arrdep", "到着・発車"], ["train", "列車案内"],
+  ["conn", "接続案内等"], ["aware", "啓発案内等"]];
+let spotPickTab = "arrdep";
+function spotChoiceData() {
   const company = $("fCompany").value;
-  if (!company) { box.innerHTML = `<span class="mut">会社を選ぶと、その会社のスポット放送が出ます</span>`; return; }
   const cfg = (condConfig.companies && condConfig.companies[company]) || {};
   const doorAudio = side => {
     const parts = cfg.door && cfg.door[side];
@@ -1602,26 +1642,71 @@ function renderSpotIdChoices() {
   const compAll = companySpots(company).map(sp => {
     // 会社別スポットで未登録の言語は扉パーツで補われる（trainnavi.js と同じ）
     const audio = { ...((sp.id === "left" || sp.id === "right") ? doorAudio(sp.id) : null), ...(sp.audio || {}) };
-    return [sp.id, (sp.name || sp.id) + spotAudioLabel(audio), !!spotAudioLabel(audio)];
+    return { id: sp.id, tab: SPOT_TABS.some(([t]) => t === sp.tab) ? sp.tab : "arrdep",
+             name: sp.name || sp.id, audioLabel: spotAudioLabel(audio), hasAudio: !!spotAudioLabel(audio) };
   });
-  const comp = compAll.filter(([, , has]) => has).map(([id, name]) => [id, name]);
-  const ids = new Set(compAll.map(([id]) => id));
-  const builtin = BUILTIN_SPOTS.filter(([id]) => !ids.has(id))
-    .map(([id, , name]) => [id, name + spotAudioLabel(doorAudio(id)), !!spotAudioLabel(doorAudio(id))])
-    .filter(([, , has]) => has).map(([id, name]) => [id, name]);
-  const all = [...comp, ...builtin];
-  const nameOf = id => (compAll.find(([x]) => x === id) || BUILTIN_SPOTS.find(([x]) => x === id) || [id, id])[1];
-  const extras = selSpotIds.filter(id => !all.some(([x]) => x === id));
-  if (!all.length && !extras.length) {
-    box.innerHTML = `<span class="mut">登録音声のあるスポット放送がありません（下の「5. 会社別設定」で追加してください）</span>`;
-    return;
-  }
-  box.innerHTML = [...all, ...extras.map(id => [id, nameOf(id) + "（音声未登録）"])].map(([id, name]) =>
-    `<label class="condchip"><input type="checkbox" value="${esc(id)}"${selSpotIds.includes(id) ? " checked" : ""}>${esc(name)}</label>`).join("");
-  box.querySelectorAll("input[type=checkbox]").forEach(cb => cb.addEventListener("change", () => {
-    selSpotIds = [...box.querySelectorAll("input:checked")].map(x => x.value);
-  }));
+  const ids = new Set(compAll.map(x => x.id));
+  const builtin = BUILTIN_SPOTS.filter(([id]) => !ids.has(id)).map(([id, tab, name]) => ({
+    id, tab, name, audioLabel: spotAudioLabel(doorAudio(id)), hasAudio: !!spotAudioLabel(doorAudio(id)) }));
+  const all = [...compAll, ...builtin];
+  return { company, all, selectable: all.filter(x => x.hasAudio) };
 }
+/* 初期設定啓発の選択UI（1.4.7）: 車掌タブの「スポット放送を追加」と同じ形。
+   フォーム側は追加ボタン＋選択済み一覧（削除ボタン付き）、選択はカテゴリ
+   タブ＋マゼンタのスポットボタンのダイアログで行う。登録音声のある
+   スポットだけ選べる。選択済みで音声が無いものは外せるよう残す。 */
+function renderSpotIdChoices() {
+  const box = $("fSpotIds");
+  const { company, all, selectable } = spotChoiceData();
+  const nameOf = id => {
+    const hit = all.find(x => x.id === id);
+    if (hit) return hit.name + (hit.hasAudio ? hit.audioLabel : "（音声未登録）");
+    const b = BUILTIN_SPOTS.find(([x]) => x === id);
+    return (b ? b[2] : id) + "（音声未登録）";
+  };
+  const selected = selSpotIds.map(id =>
+    `<span class="spotitem"><span>${esc(nameOf(id))}</span>` +
+    `<button class="sm sub" type="button" data-del-spot="${esc(id)}">削除</button></span>`).join("");
+  let head;
+  if (!company) head = `<span class="mut">会社を選ぶと、その会社のスポット放送を選べます</span>`;
+  else if (!selectable.length && !selSpotIds.length)
+    head = `<span class="mut">登録音声のあるスポット放送がありません（下の「5. 会社別設定」で追加してください）</span>`;
+  else head = `<button class="spotadd" type="button" id="btnSpotAddOpen">＋スポット放送を追加</button>`;
+  box.innerHTML = head + (selected ? `<div class="spotselected">${selected}</div>` : "");
+  const openBtn = $("btnSpotAddOpen");
+  if (openBtn) openBtn.onclick = () => { renderSpotPick(); $("spotPickDlg").showModal(); };
+  box.querySelectorAll("[data-del-spot]").forEach(b => b.onclick = () => {
+    selSpotIds = selSpotIds.filter(id => id !== b.dataset.delSpot);
+    renderSpotIdChoices();
+    if ($("spotPickDlg").open) renderSpotPick();
+  });
+}
+function renderSpotPick() {
+  const { selectable } = spotChoiceData();
+  if (!SPOT_TABS.some(([t]) => t === spotPickTab)) spotPickTab = "arrdep";
+  $("spotPickTabs").innerHTML = SPOT_TABS.map(([tab, label]) =>
+    `<button type="button" class="${tab === spotPickTab ? "on" : ""}" data-spot-tab="${tab}">${label}</button>`).join("");
+  $("spotPickTabs").querySelectorAll("[data-spot-tab]").forEach(b => b.onclick = () => {
+    spotPickTab = b.dataset.spotTab; renderSpotPick();
+  });
+  const items = selectable.filter(x => x.tab === spotPickTab);
+  $("spotPickGrid").innerHTML = items.length ? items.map(x => {
+    const on = selSpotIds.includes(x.id);
+    return `<button type="button" data-pick-spot="${esc(x.id)}" ${on ? "disabled" : ""}>${esc(x.name)}${on ? "（選択済み）" : ""}</button>`;
+  }).join("") : `<span>このカテゴリに登録音声のあるスポット放送はありません</span>`;
+  $("spotPickGrid").querySelectorAll("[data-pick-spot]").forEach(b => b.onclick = () => {
+    if (!selSpotIds.includes(b.dataset.pickSpot)) selSpotIds = [...selSpotIds, b.dataset.pickSpot];
+    renderSpotIdChoices();
+    renderSpotPick();
+  });
+  $("spotPickMsg").textContent = selSpotIds.length
+    ? `選択中 ${selSpotIds.length}件。続けて選べます。終わったら「閉じる」を押してください。`
+    : "スポット放送を選んでください。続けて複数選べます。";
+}
+$("btnSpotPickClose").onclick = () => $("spotPickDlg").close();
+$("spotPickDlg").addEventListener("click", e => {
+  if (e.target === $("spotPickDlg")) $("spotPickDlg").close();
+});
 function renderCfgOrder() {
   const company = cfgCompanyName();
   const box = $("cfgOrder");
@@ -1879,6 +1964,88 @@ for (const id of ["cfgSpotName", "cfgSpotJaText", "cfgSpotTab"]) {
   $(id).addEventListener("input", saveCfgDraft);
   $(id).addEventListener("change", saveCfgDraft);
 }
+
+
+/* 言語別音声アップロードのダイアログ化（1.4.7）。常時表示だった言語別
+   欄を、日本語文の下の「音声アップロード」ボタンから開くダイアログへ
+   移す。既存のDOMノードそのものを移動するので、入力済みテキスト・
+   選択中ファイル・アップロード状態・ハンドラはそのまま保持される。 */
+function dialogifyAudioUploads() {
+  const groups = [
+    { title: "本編の音声アップロード", textId: "fText",
+      files: ["fAudioJaFile", "fAudioEnFile", "fAudioZhFile", "fAudioKoFile"],
+      msgs: ["audioJaMsg", "audioEnMsg", "audioZhMsg", "audioKoMsg"], hideLabel: true },
+    { title: "乗換の音声アップロード", textId: "fTextTransferJa",
+      files: ["fAudioTransferJaFile", "fAudioTransferEnFile", "fAudioTransferZhFile", "fAudioTransferKoFile"],
+      msgs: ["audioTransferJaMsg", "audioTransferEnMsg", "audioTransferZhMsg", "audioTransferKoMsg"] },
+    { title: "左扉開案内の音声アップロード", textId: "cfgDoorLeftJaText",
+      files: ["cfgDoorLeftJaFile", "cfgDoorLeftEnFile", "cfgDoorLeftZhFile", "cfgDoorLeftKoFile"],
+      msgs: ["cfgDoorLeftJaMsg", "cfgDoorLeftEnMsg", "cfgDoorLeftZhMsg", "cfgDoorLeftKoMsg"] },
+    { title: "右扉開案内の音声アップロード", textId: "cfgDoorRightJaText",
+      files: ["cfgDoorRightJaFile", "cfgDoorRightEnFile", "cfgDoorRightZhFile", "cfgDoorRightKoFile"],
+      msgs: ["cfgDoorRightJaMsg", "cfgDoorRightEnMsg", "cfgDoorRightZhMsg", "cfgDoorRightKoMsg"] },
+    { title: "スポット放送の音声アップロード", textId: "cfgSpotJaText",
+      files: ["cfgSpotJaFile", "cfgSpotEnFile", "cfgSpotZhFile", "cfgSpotKoFile"],
+      msgs: ["cfgSpotJaMsg", "cfgSpotEnMsg", "cfgSpotZhMsg", "cfgSpotKoMsg"] },
+  ];
+  for (const g of groups) {
+    const boxes = g.files.map(id => { const el = $(id); return el ? el.closest(".langbox") : null; });
+    const text = $(g.textId);
+    if (!text || boxes.some(b => !b)) continue;
+    const parent = boxes[0].parentNode;
+    // 日本語文が言語欄の中にある場合は、文だけ外へ出す
+    if (boxes.includes(text.closest(".langbox"))) {
+      const label = text.previousElementSibling;
+      if (label && label.tagName === "LABEL") parent.insertBefore(label, boxes[0]);
+      parent.insertBefore(text, boxes[0]);
+      text.style.width = "100%"; text.style.minHeight = "44px"; text.style.resize = "vertical";
+    }
+    if (g.hideLabel) {
+      const label = parent.querySelector(":scope > label");
+      if (label) label.style.display = "none";
+    }
+    const dlg = document.createElement("dialog");
+    dlg.className = "audiodlg";
+    dlg.setAttribute("aria-label", g.title);
+    const head = document.createElement("div");
+    head.className = "dlghead";
+    const h = document.createElement("h2"); h.textContent = g.title;
+    const close = document.createElement("button");
+    close.type = "button"; close.className = "sub"; close.textContent = "閉じる";
+    close.onclick = () => dlg.close();
+    head.append(h, close);
+    const note = document.createElement("div");
+    note.className = "mut";
+    note.textContent = "言語ごとに音声パーツを追加できます（mp3 / m4a / wav / ogg / aac、8MBまで）。閉じても選択中のファイルや入力は消えません。";
+    dlg.append(head, note);
+    boxes.forEach(b => dlg.appendChild(b));
+    parent.appendChild(dlg);
+    dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+    // 日本語文の下にボタン＋設定済み言語の要約
+    const row = document.createElement("div");
+    row.style.marginTop = "6px";
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "sub"; btn.textContent = "音声アップロード";
+    btn.onclick = () => dlg.showModal();
+    const state = document.createElement("span");
+    state.className = "mut audiostate";
+    row.append(btn, state);
+    text.after(row);
+    const update = () => {
+      const set = LANGS.filter(([, ,], i) => {
+        const m = $(g.msgs[i]);
+        return m && m.textContent.includes("設定中");
+      }).map(([, , name]) => name);
+      state.textContent = set.length ? `設定済み：${set.join("・")}` : "音声は未設定です";
+    };
+    g.msgs.forEach(id => {
+      const m = $(id);
+      if (m) new MutationObserver(update).observe(m, { childList: true, characterData: true, subtree: true });
+    });
+    update();
+  }
+}
+dialogifyAudioUploads();
 
 $("key").value = keyLoad();
 initMap();
