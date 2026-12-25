@@ -4,7 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.9 -->
+<!-- version: 1.4.10 -->
+<!-- 1.4.10: 会社別設定に任意音声・扉左右・再生順の音声有無表示
+     （ユーザー指示、trainnavi.js 1.16.28）。「任意音声追加」ボタンで
+     会社レベルの任意音声を複数追加でき、名前・日本語文と、ダイアログ
+     式アップロード（日本語・英語・中国語・韓国語）を持つ。その下の
+     再生順に言語ごとの項目（例：任意音声名 日本語）として入り、
+     ↑↓で並び替えできる。音声ファイルが設定されていない項目
+     （本編・乗換はこの会社の地点、扉・初期設定啓発・任意音声は
+     会社設定にその言語の音声が無いもの）は再生順に出さない。
+     順序自体は保持するので、音声を登録すると元の位置に出る。
+     扉が開く側は左／右ボタンで会社ごとに選べる。車掌画面では場面
+     ごとの設定が最優先で、未設定の場面は前回設定（最後に押した
+     左／右／無し）を初期値とし、前回設定が無い時の到着場面の既定が
+     この会社設定、それも無ければ「無し」。地点パーツ・既存データ
+     は不変。保存側 Worker 1.8.10。 -->
 <!-- 1.4.9: 任意音声パーツの4言語化（ユーザー指示、trainnavi.js 1.16.27）。
      パーツ構成の「任意音声」は言語選択を無くし、本編・乗換と同じ
      「音声アップロード」ボタン→ダイアログで日本語・英語・中国語・
@@ -188,6 +202,7 @@ dialog.spotdlg h2{font-size:17px;margin:0;color:#fff}
 .spotgrid button:disabled{opacity:.45;cursor:default}
 .spotdlg .dlghead button{background:#fff;color:#d9043d;border:0;border-radius:6px;padding:6px 12px;cursor:pointer}
 .partrow{border:1px solid var(--bd);border-radius:8px;padding:8px;margin-top:8px;background:var(--bg)}
+.segbtn.on{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600}
 .partrow .prow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .partrow .pnum{flex:0 0 2em;font-weight:700}
 .partrow input[type=text]{flex:1 1 140px}
@@ -405,14 +420,24 @@ dialog.spotdlg h2{font-size:17px;margin:0;color:#fff}
 </div>
 
 <div class="card">
-  <h2>5. 会社別設定（再生順・扉開案内パーツ・スポット放送）</h2>
+  <h2>5. 会社別設定（任意音声・再生順・扉開案内パーツ・スポット放送）</h2>
   <div class="mut">会社ごとに、再生順・扉開扉方向案内の音声パーツ・スポット放送の内容を設定します。スポットの追加・更新・削除は自動で保存されます。再生順・扉パーツの変更は、この欄の末尾の「会社別設定を保存する」（または「4. ポイント一覧」の「保存する」）でポイントと一緒に保存してください。スポットフォームが未入力でも、扉パーツや再生順だけ保存できます。未保存の下書きはリロードしても復元されます。再生順の既定は JR西日本式（言語ごとに 本編→乗換→扉開案内→初期設定啓発 を日本語・英語・中国語・韓国語の順、その後に追加スポット放送）です。地点ごとにパーツ構成を設定していない地点は、この会社設定の順序で鳴ります（地点設定が優先）。</div>
   <div class="row">
     <div><label>会社</label><select id="cfgCompany" style="width:100%"><option value="">（会社を選んでください）</option></select></div>
     <div class="mut" id="cfgMsg" style="flex:2 1 260px"></div>
   </div>
+  <h2 style="margin-top:14px">任意音声（会社ごと）</h2>
+  <div class="mut">この会社の全地点（地点ごとのパーツ構成を設定していない地点）で鳴る任意音声です。「任意音声追加」で増やし、名前と日本語文を入れて、「音声アップロード」ボタンから開くダイアログで日本語・英語・中国語・韓国語の音声をそれぞれ追加してください。音声を入れた言語だけ、下の再生順に項目が出ます。</div>
+  <div class="row" style="margin-top:6px"><div style="flex:0 0 auto"><button id="btnCfgCustomAdd" type="button">＋任意音声追加</button></div></div>
+  <div id="cfgCustoms"></div>
+  <h2 style="margin-top:14px">扉が開く側</h2>
+  <div class="mut">車掌画面で場面ごとに未設定の場面は、前回設定（最後に押した左／右／無し）が初期値になります。前回設定が無い時、到着場面の既定がこの会社設定で、それも無ければ「無し」です。場面ごとの切替が最優先です。</div>
+  <div class="row" style="margin-top:6px"><div style="flex:0 0 auto">
+    <button class="sub segbtn" id="btnCfgDoorSideLeft" type="button">左</button>
+    <button class="sub segbtn" id="btnCfgDoorSideRight" type="button">右</button>
+  </div><div class="mut" id="cfgDoorSideMsg" style="flex:1 1 200px"></div></div>
   <h2 style="margin-top:14px">再生順</h2>
-  <div class="mut">↑↓で並び替えます。放送言語がOFFの言語・未登録のパーツは飛ばして鳴ります。追加スポット放送はこの順番の後に、追加スポットの言語設定で流します。</div>
+  <div class="mut">↑↓で並び替えます。音声ファイルが設定されていない項目はここに出しません（音声を登録すると元の位置に出ます）。放送言語がOFFの言語は飛ばして鳴ります。追加スポット放送はこの順番の後に、追加スポットの言語設定で流します。</div>
   <div id="cfgOrder" style="margin-top:6px"></div>
   <div class="row" style="margin-top:6px"><div style="flex:0 0 auto"><button class="sub" id="btnCfgOrderReset" type="button">既定順（JR西日本式）に戻す</button></div></div>
   <h2 style="margin-top:14px">扉開扉方向案内の音声パーツ（会社ごと・言語別）</h2>
@@ -586,6 +611,7 @@ let condConfig = { companies: {} }; // 会社別設定（再生順・扉パー�
 let cfgSpotEditingId = null;
 let cfgDoorAudioUrl = { left: { ja: "", en: "", zh: "", ko: "" }, right: { ja: "", en: "", zh: "", ko: "" } };
 let cfgSpotAudioUrl = { ja: "", en: "", zh: "", ko: "" };
+let cfgCustomPendingFiles = new Map(); // 会社任意音声ダイアログで選択中（未アップロード）のファイル "customId:lang" -> File（1.4.10。再描画で消えない）
 /* 1.4.0: 日本語文1つ＋各言語音声の形にし、他言語テキスト欄は廃止。
    既存の他言語テキストは編集時にここへ保持して保存で消さない */
 let formLangText = { en: "", zh: "", ko: "" };
@@ -1630,6 +1656,7 @@ function applyCfgDraft(draft) {
   if (company && [...$("cfgCompany").options].some(o => o.value === company)) {
     $("cfgCompany").value = company;
     cfgCurrentCompany = company;
+    renderCfgCustoms();
     renderCfgOrder();
     renderCfgDoor();
     renderCfgSpots();
@@ -1694,6 +1721,7 @@ async function prepareCfgForSave() {
   }
   await uploadPendingCfgDoorFiles();
   syncCfgDoor();
+  await uploadPendingCfgCustomFiles(company);
   await uploadPendingCfgSpotFiles();
   const partial = cfgSpotPartialReason();
   const st = cfgSpotFormState();
@@ -1817,39 +1845,275 @@ $("btnSpotPickClose").onclick = () => $("spotPickDlg").close();
 $("spotPickDlg").addEventListener("click", e => {
   if (e.target === $("spotPickDlg")) $("spotPickDlg").close();
 });
+/* 会社レベルの任意音声（1.4.10）。condConfig.companies[会社].customs =
+   [{id,label,text,audio:{ja,en,zh,ko}}]。再生順トークンは
+   "custom:<id>:<lang>" で、音声のある言語だけ再生順に出る。 */
+function cfgCustomsOf(company) {
+  const cfg = company ? cfgOf(company) : {};
+  if (!Array.isArray(cfg.customs)) cfg.customs = [];
+  return cfg.customs;
+}
+const cfgCustomToken = (id, lang) => "custom:" + id + ":" + lang;
+function cfgParseCustomToken(t) {
+  const m = /^custom:([^:]+):(ja|en|zh|ko)$/.exec(String(t || ""));
+  return m ? { id: m[1], lang: m[2] } : null;
+}
+/* 再生順トークンの正規化。既定16項目＋会社任意音声トークンを保持し、
+   音声のある任意音声で未登録のトークンは末尾へ足す（表示は音声有無で
+   絞るので、音声を外しても順序の位置は残る）。 */
+function cfgOrderTokens(company) {
+  const cfg = cfgOf(company);
+  const customs = cfgCustomsOf(company);
+  let order = Array.isArray(cfg.order) ? cfg.order.filter(t =>
+    ORDER_DEFAULT.includes(t) ||
+    (cfgParseCustomToken(t) && customs.some(c => c.id === cfgParseCustomToken(t).id))) : [];
+  order = [...new Set(order)];
+  if (!order.some(t => ORDER_DEFAULT.includes(t))) order = [...ORDER_DEFAULT, ...order];
+  for (const c of customs)
+    for (const [lang] of LANGS)
+      if (c.audio && c.audio[lang] && !order.includes(cfgCustomToken(c.id, lang)))
+        order.push(cfgCustomToken(c.id, lang));
+  cfg.order = order;
+  return order;
+}
+function cfgOrderLabel(company, t) {
+  const cu = cfgParseCustomToken(t);
+  if (cu) {
+    const c = cfgCustomsOf(company).find(x => x.id === cu.id);
+    const name = (LANGS.find(([l]) => l === cu.lang) || [cu.lang, "", cu.lang])[2];
+    return ((c && c.label) || "任意音声") + " " + name;
+  }
+  return (ORDER_TOKENS.find(([x]) => x === t) || [t, t])[1];
+}
+/* 音声ファイルが設定されている項目だけ再生順に出す（1.4.10）。
+   本編・乗換はこの会社の地点にその言語の音声があるか、扉・初期設定
+   啓発・任意音声は会社設定にその言語の音声があるかで判定する。 */
+function cfgOrderTokenHasAudio(company, t) {
+  const cfg = cfgOf(company);
+  const cu = cfgParseCustomToken(t);
+  if (cu) {
+    const c = cfgCustomsOf(company).find(x => x.id === cu.id);
+    return !!(c && c.audio && c.audio[cu.lang]);
+  }
+  const [kind, lang] = t.includes(":") ? t.split(":") : ["main", t];
+  const cap = (LANGS.find(([l]) => l === lang) || [lang, "Ja"])[1];
+  if (kind === "main")
+    return points.some(p => p.company === company &&
+      (p["audio" + cap + "Url"] || (p.audioUrl && (lang === "ja" || p[lang + "StartSec"]))));
+  if (kind === "transfer")
+    return points.some(p => p.company === company && p["audioTransfer" + cap + "Url"]);
+  if (kind === "door")
+    return ["left", "right"].some(side =>
+      cfg.door && cfg.door[side] && cfg.door[side][lang] && cfg.door[side][lang].audioUrl);
+  if (kind === "spot")
+    return companySpots(company).some(sp => sp.audio && sp.audio[lang]) ||
+      ["left", "right"].some(side =>
+        cfg.door && cfg.door[side] && cfg.door[side][lang] && cfg.door[side][lang].audioUrl);
+  return false;
+}
+function renderCfgDoorSide() {
+  const company = cfgCompanyName();
+  const side = company && cfgOf(company).doorSide === "right" ? "right" : "left";
+  for (const [id, v] of [["btnCfgDoorSideLeft", "left"], ["btnCfgDoorSideRight", "right"]]) {
+    const b = $(id);
+    if (!b) continue;
+    b.classList.toggle("on", side === v);
+    b.setAttribute("aria-pressed", side === v ? "true" : "false");
+    b.disabled = !company;
+  }
+  const m = $("cfgDoorSideMsg");
+  if (m) m.textContent = company
+    ? `到着場面の既定は${side === "right" ? "右" : "左"}扉開です（保存するまで反映されません）`
+    : "会社を選んでください";
+}
+for (const [id, side] of [["btnCfgDoorSideLeft", "left"], ["btnCfgDoorSideRight", "right"]]) {
+  $(id).onclick = () => {
+    const company = cfgCompanyName();
+    if (!company) return;
+    cfgOf(company).doorSide = side;
+    renderCfgDoorSide(); saveCfgDraft();
+  };
+}
+function renderCfgCustoms(reopenId) {
+  const company = cfgCompanyName();
+  const box = $("cfgCustoms");
+  if (!box) return;
+  if (!company) { box.innerHTML = `<div class="mut" style="margin-top:6px">会社を選んでください</div>`; return; }
+  const customs = cfgCustomsOf(company);
+  if (!customs.length) {
+    box.innerHTML = `<div class="mut" style="margin-top:6px">任意音声はまだありません。「＋任意音声追加」で追加してください。</div>`;
+    return;
+  }
+  box.innerHTML = customs.map((c, i) => {
+    const audio = c.audio || {};
+    const setNames = LANGS.filter(([l]) => audio[l]).map(([, , name]) => name);
+    const langBoxes = LANGS.map(([lang, , name]) => {
+      const pending = cfgCustomPendingFiles.get(c.id + ":" + lang);
+      return `<div class="langbox"><h3>${name}</h3>
+        <div class="row" style="align-items:center">
+          <div style="flex:1 1 200px"><input type="file" data-cfgcustom-file="${i}:${lang}" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" type="button" data-cfgcustom-upload="${i}:${lang}">${name}音声をアップロード</button></div>
+        </div>
+        <div class="mut" data-cfgcustom-msg="${i}:${lang}">${audio[lang]
+          ? `<span class="ok">設定中:</span> ${esc(audio[lang])}${dlBtnHtml(audio[lang], `${company}_${c.label || "任意音声"}_${name}`)} <button class="sm sub" type="button" data-cfgcustom-clear="${i}:${lang}">外す</button>`
+          : `${name}音声は未設定です`}${pending ? `<br>選択中: ${esc(pending.name)}（未アップロード。保存時にも自動で上がります）` : ""}</div>
+      </div>`;
+    }).join("");
+    return `<div class="partrow" data-cfgcustom-row="${i}">
+      <div class="prow">
+        <span class="pnum">${i + 1}</span>
+        <input type="text" data-cfgcustom-label="${i}" value="${esc(c.label || "")}" placeholder="名前（例：到着案内）" style="flex:1 1 160px">
+        <button class="sub sm ng" type="button" data-cfgcustom-del="${i}" style="color:#fff">削除</button>
+      </div>
+      <div class="prow" style="margin-top:6px">
+        <textarea data-cfgcustom-text="${i}" placeholder="日本語文／再生表示（例：まもなく、新大阪、新大阪です）">${esc(c.text || "")}</textarea>
+      </div>
+      <div class="prow" style="margin-top:6px">
+        <button class="sub" type="button" data-cfgcustom-open="${i}">音声アップロード</button>
+        <span class="mut audiostate">${setNames.length ? `設定済み：${setNames.join("・")}` : "音声は未設定です（再生順には出ません）"}</span>
+        <dialog class="audiodlg" data-cfgcustom-dlg="${i}" aria-label="任意音声の音声アップロード">
+          <div class="dlghead"><h2>${esc(c.label || "任意音声")}の音声アップロード</h2>
+            <button class="sub" type="button" data-cfgcustom-close="${i}">閉じる</button></div>
+          <div class="mut">言語ごとに音声を追加できます（mp3 / m4a / wav / ogg / aac、8MBまで）。閉じても選択中のファイルや入力は消えません。音声を入れた言語だけ再生順に項目が出ます。</div>
+          ${langBoxes}
+        </dialog>
+      </div>
+    </div>`;
+  }).join("");
+  const reopen = idx => {
+    const dlg = box.querySelector(`[data-cfgcustom-dlg="${idx}"]`);
+    if (dlg && !dlg.open) dlg.showModal();
+  };
+  box.querySelectorAll("[data-cfgcustom-label]").forEach(el => el.oninput = () => {
+    customs[Number(el.dataset.cfgcustomLabel)].label = el.value.trim();
+    renderCfgOrder(); saveCfgDraft();
+  });
+  box.querySelectorAll("[data-cfgcustom-text]").forEach(el => el.oninput = () => {
+    customs[Number(el.dataset.cfgcustomText)].text = el.value;
+    saveCfgDraft();
+  });
+  box.querySelectorAll("[data-cfgcustom-del]").forEach(el => el.onclick = () => {
+    const gone = customs[Number(el.dataset.cfgcustomDel)];
+    if (gone) {
+      for (const [l] of LANGS) cfgCustomPendingFiles.delete(gone.id + ":" + l);
+      const cfg = cfgOf(company);
+      cfg.order = (cfg.order || []).filter(t => {
+        const cu = cfgParseCustomToken(t);
+        return !cu || cu.id !== gone.id;
+      });
+    }
+    customs.splice(Number(el.dataset.cfgcustomDel), 1);
+    renderCfgCustoms(); renderCfgOrder(); saveCfgDraft();
+  });
+  box.querySelectorAll("[data-cfgcustom-open]").forEach(el => el.onclick = () =>
+    reopen(Number(el.dataset.cfgcustomOpen)));
+  box.querySelectorAll("[data-cfgcustom-close]").forEach(el => el.onclick = () => {
+    const dlg = box.querySelector(`[data-cfgcustom-dlg="${el.dataset.cfgcustomClose}"]`);
+    if (dlg) dlg.close();
+  });
+  box.querySelectorAll("[data-cfgcustom-dlg]").forEach(dlg =>
+    dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); }));
+  box.querySelectorAll("[data-cfgcustom-file]").forEach(el => el.onchange = () => {
+    const [i, lang] = el.dataset.cfgcustomFile.split(":");
+    const c = customs[Number(i)];
+    const f = el.files && el.files[0];
+    if (c && f) cfgCustomPendingFiles.set(c.id + ":" + lang, f);
+    else if (c) cfgCustomPendingFiles.delete(c.id + ":" + lang);
+  });
+  box.querySelectorAll("[data-cfgcustom-clear]").forEach(el => el.onclick = () => {
+    const [i, lang] = el.dataset.cfgcustomClear.split(":");
+    const c = customs[Number(i)];
+    if (!c) return;
+    if (c.audio) delete c.audio[lang];
+    cfgCustomPendingFiles.delete(c.id + ":" + lang);
+    renderCfgCustoms(); renderCfgOrder(); saveCfgDraft(); reopen(Number(i));
+  });
+  box.querySelectorAll("[data-cfgcustom-upload]").forEach(el => el.onclick = async () => {
+    const [i, lang] = el.dataset.cfgcustomUpload.split(":");
+    const idx = Number(i);
+    const c = customs[idx];
+    if (!c) return;
+    const input = box.querySelector(`[data-cfgcustom-file="${i}:${lang}"]`);
+    const f = (input && input.files && input.files[0]) || cfgCustomPendingFiles.get(c.id + ":" + lang);
+    const msgEl = box.querySelector(`[data-cfgcustom-msg="${i}:${lang}"]`);
+    el.disabled = true;
+    if (msgEl) msgEl.textContent = "アップロード中…";
+    try {
+      const d = await uploadFileToWorker(f);
+      c.audio = { ...(c.audio || {}), [lang]: d.url };
+      cfgCustomPendingFiles.delete(c.id + ":" + lang);
+      cfgOrderTokens(company); // 新しい言語のトークンを再生順へ入れる
+      renderCfgCustoms(); renderCfgOrder(); saveCfgDraft(); reopen(idx);
+    } catch (e) {
+      if (msgEl) msgEl.innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`;
+    } finally { el.disabled = false; }
+  });
+  if (reopenId) {
+    const idx = customs.findIndex(c => c.id === reopenId);
+    if (idx >= 0) reopen(idx);
+  }
+}
+$("btnCfgCustomAdd").onclick = () => {
+  const company = cfgCompanyName();
+  if (!company) { $("cfgMsg").textContent = "先に会社を選んでください"; return; }
+  cfgCustomsOf(company).push({
+    id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    label: "任意音声", text: "", audio: {},
+  });
+  renderCfgCustoms(); renderCfgOrder(); saveCfgDraft();
+  const row = document.querySelector(`[data-cfgcustom-row="${cfgCustomsOf(company).length - 1}"]`);
+  if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
+};
+async function uploadPendingCfgCustomFiles(company) {
+  for (const c of cfgCustomsOf(company)) {
+    for (const [lang, , name] of LANGS) {
+      const f = cfgCustomPendingFiles.get(c.id + ":" + lang);
+      if (!f) continue;
+      $("cfgSaveMsg").textContent = `${c.label || "任意音声"}の${name}音声をアップロード中…`;
+      const d = await uploadFileToWorker(f);
+      c.audio = { ...(c.audio || {}), [lang]: d.url };
+      cfgCustomPendingFiles.delete(c.id + ":" + lang);
+    }
+  }
+  cfgOrderTokens(company);
+  renderCfgCustoms(); renderCfgOrder();
+}
 function renderCfgOrder() {
   const company = cfgCompanyName();
   const box = $("cfgOrder");
+  renderCfgDoorSide();
   if (!company) { box.innerHTML = `<span class="mut">会社を選んでください</span>`; return; }
-  const cfg = cfgOf(company);
-  let order = Array.isArray(cfg.order) ? cfg.order.filter(t => ORDER_DEFAULT.includes(t)) : [];
-  if (!order.length) order = [...ORDER_DEFAULT];
-  cfg.order = order;
-  const labelOf = t => (ORDER_TOKENS.find(([x]) => x === t) || [t, t])[1];
-  box.innerHTML = order.map((t, i) =>
+  const order = cfgOrderTokens(company);
+  // 音声ファイル未設定の項目は出さない（順序自体は保持する。1.4.10）
+  const visible = order.map((t, i) => [t, i]).filter(([t]) => cfgOrderTokenHasAudio(company, t));
+  if (!visible.length) {
+    box.innerHTML = `<span class="mut">音声ファイルが設定されている項目がありません。地点・扉・スポット・任意音声に音声を登録するとここに出ます。</span>`;
+    return;
+  }
+  box.innerHTML = visible.map(([t, i], vi) =>
     `<div class="row" style="align-items:center;margin:2px 0">
-       <div style="flex:0 0 2em">${i + 1}</div>
-       <div style="flex:1 1 160px">${esc(labelOf(t))}</div>
-       <div style="flex:0 0 auto"><button class="sub sm" type="button" data-order-up="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
-       <button class="sub sm" type="button" data-order-down="${i}" ${i === order.length - 1 ? "disabled" : ""}>↓</button></div>
+       <div style="flex:0 0 2em">${vi + 1}</div>
+       <div style="flex:1 1 160px">${esc(cfgOrderLabel(company, t))}</div>
+       <div style="flex:0 0 auto"><button class="sub sm" type="button" data-order-up="${vi}" ${vi === 0 ? "disabled" : ""}>↑</button>
+       <button class="sub sm" type="button" data-order-down="${vi}" ${vi === visible.length - 1 ? "disabled" : ""}>↓</button></div>
      </div>`).join("");
-  box.querySelectorAll("[data-order-up]").forEach(b => b.onclick = () => {
-    const i = Number(b.dataset.orderUp);
-    [order[i - 1], order[i]] = [order[i], order[i - 1]];
+  const swapVisible = (vi, vj) => {
+    const i = visible[vi][1], j = visible[vj][1];
+    [order[i], order[j]] = [order[j], order[i]];
     renderCfgOrder(); saveCfgDraft();
-  });
-  box.querySelectorAll("[data-order-down]").forEach(b => b.onclick = () => {
-    const i = Number(b.dataset.orderDown);
-    [order[i + 1], order[i]] = [order[i], order[i + 1]];
-    renderCfgOrder(); saveCfgDraft();
-  });
+  };
+  box.querySelectorAll("[data-order-up]").forEach(b => b.onclick = () =>
+    swapVisible(Number(b.dataset.orderUp), Number(b.dataset.orderUp) - 1));
+  box.querySelectorAll("[data-order-down]").forEach(b => b.onclick = () =>
+    swapVisible(Number(b.dataset.orderDown), Number(b.dataset.orderDown) + 1));
 }
 $("btnCfgOrderReset").onclick = () => {
   const company = cfgCompanyName();
   if (!company) return;
-  cfgOf(company).order = [...ORDER_DEFAULT];
+  const customTokens = (cfgOf(company).order || []).filter(t => cfgParseCustomToken(t));
+  cfgOf(company).order = [...ORDER_DEFAULT, ...customTokens];
   renderCfgOrder(); saveCfgDraft();
-  $("cfgMsg").textContent = "既定順に戻しました（保存するまで反映されません）";
+  $("cfgMsg").textContent = "既定順に戻しました（任意音声は末尾。保存するまで反映されません）";
 };
 /* 扉パーツのフォーム <-> condConfig */
 function setCfgDoorAudio(side, lang, url, label) {
@@ -1879,6 +2143,7 @@ function syncCfgDoor() {
   }
   if (Object.keys(door).length) cfg.door = door; else delete cfg.door;
   renderSpotIdChoices(); // 初期設定啓発の「音声登録済み」表示へ即反映（1.4.3）
+  renderCfgOrder(); // 扉音声の有無で再生順の表示が変わる（1.4.10）
 }
 function renderCfgDoor() {
   const company = cfgCompanyName();
@@ -2051,6 +2316,7 @@ function renderCfg() {
     ...points.map(p => p.company).filter(Boolean)])].sort();
   fillSelect(sel, companies, "（会社を選んでください）", keep);
   cfgCurrentCompany = sel.value;
+  renderCfgCustoms();
   renderCfgOrder();
   renderCfgDoor();
   renderCfgSpots();
@@ -2062,6 +2328,7 @@ $("cfgCompany").addEventListener("change", () => {
   cfgCurrentCompany = cfgCompanyName();
   clearCfgSpotForm();
   if (cfgCurrentCompany && cfgSpotDrafts[cfgCurrentCompany]) applyCfgSpotForm(cfgSpotDrafts[cfgCurrentCompany]);
+  renderCfgCustoms();
   renderCfgOrder();
   renderCfgDoor();
   renderCfgSpots();
@@ -2139,8 +2406,14 @@ function spotNameOf(company, spotId) {
    区間（fromSec/toSec）として残すので、再生内容は変わらない。 */
 function synthesizeParts(p) {
   const cfg = (condConfig.companies && condConfig.companies[p.company]) || {};
-  let order = Array.isArray(cfg.order) ? cfg.order.filter(t => ORDER_DEFAULT.includes(t)) : [];
-  if (!order.length) order = [...ORDER_DEFAULT];
+  let order = Array.isArray(cfg.order) ? cfg.order.filter(t =>
+    ORDER_DEFAULT.includes(t) || cfgParseCustomToken(t)) : [];
+  if (!order.some(t => ORDER_DEFAULT.includes(t))) order = [...ORDER_DEFAULT, ...order];
+  // 音声のある会社任意音声で順序に無いものは末尾（会社設定順と同じ。1.4.10）
+  for (const c of cfg.customs || [])
+    for (const [lang] of LANGS)
+      if (c.audio && c.audio[lang] && !order.includes(cfgCustomToken(c.id, lang)))
+        order.push(cfgCustomToken(c.id, lang));
   const flag = v => (typeof v === "number" && isFinite(v) && v > 0) ? v : null;
   const bounds = [{ lang: "ja", at: 0 }, { lang: "en", at: flag(p.enStartSec) },
     { lang: "zh", at: flag(p.zhStartSec) }, { lang: "ko", at: flag(p.koStartSec) }]
@@ -2156,6 +2429,17 @@ function synthesizeParts(p) {
   };
   const out = [];
   for (const token of order) {
+    const cu = cfgParseCustomToken(token);
+    if (cu) { // 会社任意音声（1.4.10）。言語ごとに1パーツへ写す
+      const c = (cfg.customs || []).find(x => x.id === cu.id);
+      if (c && c.audio && c.audio[cu.lang])
+        out.push({ id: newPartId(), kind: "custom", lang: "ja",
+          label: c.label || "任意音声",
+          ...(c.text ? { text: c.text } : {}),
+          audio: { [cu.lang]: c.audio[cu.lang] },
+          ...(cu.lang === "ja" ? { audioUrl: c.audio.ja } : {}) });
+      continue;
+    }
     const [kind, lang] = token.includes(":") ? token.split(":") : ["main", token];
     const cap = LANGS.find(([x]) => x === lang)[1];
     if (kind === "main") {

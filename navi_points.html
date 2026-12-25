@@ -4,7 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 地点音声（運営）</title>
-<!-- version: 1.3.10 -->
+<!-- version: 1.3.11 -->
+<!-- 1.3.11: 扉パーツのプレビューは会社別設定の扉左右（doorSide、
+     navi_conductor.html 1.4.10 / trainnavi.js 1.16.28）を優先する。
+     condConfig（会社任意音声・扉左右含む）は従来どおり保持して保存。 -->
 <!-- 1.3.10: 任意音声パーツの4言語化（ユーザー指示、trainnavi.js
      1.16.27／navi_conductor.html 1.4.9）。一覧表示とパーツ順
      プレビューで任意音声の audio:{ja,en,zh,ko} を日英中韓の順に
@@ -485,7 +488,8 @@ let partsPreviewTok = 0;
 function partPreviewUrl(q, company) {
   const cfg = (condConfig && condConfig.companies && condConfig.companies[company]) || {};
   if (q.kind === "door") {
-    for (const side of ["left", "right"]) {
+    const sides = cfg.doorSide === "right" ? ["right", "left"] : ["left", "right"];
+    for (const side of sides) {
       const part = cfg.door && cfg.door[side] && cfg.door[side][q.lang];
       if (part && part.audioUrl) return { url: part.audioUrl, text: part.text || "" };
       if (part && part.text) return { url: "", text: part.text };

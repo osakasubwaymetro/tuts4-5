@@ -1,4 +1,13 @@
-// trainnavi.js v1.16.27
+// trainnavi.js v1.16.28
+// 1.16.28: 会社別設定の任意音声＋扉左右の既定（ユーザー指示、
+//        navi_conductor.html 1.4.10）。condConfig.companies[会社] の
+//        customs [{id,label,text,audio:{ja,en,zh,ko}}] を、再生順
+//        トークン "custom:<id>:<lang>" の位置で鳴らす（地点ごとの
+//        パーツ構成が無い地点のみ。parts がある地点は従来どおり
+//        地点設定が優先）。場面行の扉開（左／右／無し）は、場面ごとに
+//        設定していない場面では前回設定（最後に押した値。端末に保持）を
+//        初期値とし、前回設定が無ければ会社別設定 doorSide（到着場面）、
+//        それも無ければ「無し」。場面ごとの切替が最優先。
 // 1.16.27: 任意音声パーツの4言語化（ユーザー指示、navi_conductor.html
 //        1.4.9）。パーツ構成の「任意音声」は言語選択が無く、1パーツに
 //        4言語分の音声 audio:{ja,en,zh,ko} を持つ。再生計画ではその
@@ -742,6 +751,10 @@
       // 手で言語ボタンを触ったら spotLangTouched を立て、自動ONはしない。
       spotLangs: { ja: false, en: false, zh: false, ko: false }, spotLangTouched: false,
       doors: {}, added: {}, transfers: {}, pre: {}, restored: false,
+      // 扉開の前回設定（1.16.28）。場面ごとに未設定の場面の初期値。
+      // 端末全体で保持し、列車ごとの保存にも含める
+      doorDefault: ["left", "right", "none"].includes(lsGet("tuts4_cond_door_default", ""))
+        ? lsGet("tuts4_cond_door_default", "") : null,
       done: new Set(), volume: 5, bright: 1, volOpen: false,
       playing: false, paused: false, repeat: false, elapsed: 0, total: 0, timer: null,
       src: null, tok: 0, loading: false, nowLang: null, nowText: "", nowSegs: null,
@@ -819,7 +832,8 @@
     };
     const data = { v: 1, method: nv.cond.method, langs: nv.cond.langs, spotLangs: nv.cond.spotLangs,
       spotLangTouched: nv.cond.spotLangTouched, transfer: nv.cond.transfer,
-      doors: byScene(nv.cond.doors), added: byScene(nv.cond.added),
+      doors: byScene(nv.cond.doors), doorDefault: nv.cond.doorDefault || null,
+      added: byScene(nv.cond.added),
       transfers: byScene(nv.cond.transfers), pre: nv.cond.pre || {} };
     const text = JSON.stringify(data);
     keys.forEach(k => lsSet(k, text));
@@ -845,6 +859,8 @@
       }
     };
     apply(data.doors, nv.cond.doors);
+    if (["left", "right", "none"].includes(data.doorDefault))
+      nv.cond.doorDefault = data.doorDefault;
     apply(data.added, nv.cond.added);
     apply(data.transfers, nv.cond.transfers);
     if (data.pre && typeof data.pre === "object") nv.cond.pre = data.pre;
@@ -994,7 +1010,18 @@
     return i;
   }
   function condDoor(scene) {
-    return nv.cond.doors[scene.id] || (scene.kind === "arr" ? "left" : "none");
+    if (nv.cond.doors[scene.id]) return nv.cond.doors[scene.id];
+    // 未設定の場面は前回設定を初期値にする（1.16.28。ユーザー指示）。
+    // 前回設定が無ければ会社別設定の扉左右（到着場面のみ）、
+    // それも無ければ「無し」
+    if (["left", "right", "none"].includes(nv.cond.doorDefault))
+      return nv.cond.doorDefault;
+    if (scene.kind === "arr") {
+      const cfg = condCfg();
+      if (cfg && (cfg.doorSide === "left" || cfg.doorSide === "right"))
+        return cfg.doorSide;
+    }
+    return "none";
   }
   // 乗換ありなしは駅（場面）ごと。未設定の場面は全体設定に従う（1.16.22）
   function condTransfer(scene) {
@@ -1015,10 +1042,27 @@
     const all = nv.condConfig && nv.condConfig.companies;
     return (all && all[company || condCompany()]) || null;
   }
+  function condCompanyCustoms(company) {
+    const c = condCfg(company);
+    return c && Array.isArray(c.customs) ? c.customs : [];
+  }
+  const condCustomTokenRe = /^custom:([^:]+):(ja|en|zh|ko)$/;
   function condOrder(company) {
     const c = condCfg(company);
-    const o = c && Array.isArray(c.order) ? c.order.filter(t => COND_ORDER_DEFAULT.includes(t)) : [];
-    return o.length ? o : COND_ORDER_DEFAULT;
+    const customs = condCompanyCustoms(company);
+    let o = c && Array.isArray(c.order) ? c.order.filter(t =>
+      COND_ORDER_DEFAULT.includes(t) ||
+      (condCustomTokenRe.test(t) &&
+       customs.some(x => x.id === condCustomTokenRe.exec(t)[1]))) : [];
+    o = [...new Set(o)];
+    if (!o.some(t => COND_ORDER_DEFAULT.includes(t))) o = [...COND_ORDER_DEFAULT, ...o];
+    // 音声のある会社任意音声で順序に無いものは末尾（管理ページと同じ。1.16.28）
+    for (const cu of customs)
+      for (const [lang] of COND_LANGS) {
+        const token = "custom:" + cu.id + ":" + lang;
+        if (cu.audio && cu.audio[lang] && !o.includes(token)) o.push(token);
+      }
+    return o;
   }
   function condCompanySpots(company) {
     const c = condCfg(company);
@@ -1172,10 +1216,12 @@
       const partAvail = lang => points.some(pt => (pt.parts || []).some(q =>
         (q.kind === "custom" && q.audio && q.audio[lang]) ||
         (q.lang === lang && (q.audioUrl || q.text || q.kind === "door" || q.kind === "spot"))));
-      const avail = { ja: points.some(pt => pt.audioUrl || pt.audioJaUrl || pt.textJa || pt.text) || partAvail("ja"),
-                      en: points.some(pt => pt.audioEnUrl || pt.enStartSec) || partAvail("en"),
-                      zh: points.some(pt => pt.audioZhUrl || pt.zhStartSec) || partAvail("zh"),
-                      ko: points.some(pt => pt.audioKoUrl || pt.koStartSec) || partAvail("ko") };
+      const custAvail = lang => !points.some(pt => Array.isArray(pt.parts) && pt.parts.length) &&
+        condCompanyCustoms(point.company).some(c => c.audio && c.audio[lang]);
+      const avail = { ja: points.some(pt => pt.audioUrl || pt.audioJaUrl || pt.textJa || pt.text) || partAvail("ja") || custAvail("ja"),
+                      en: points.some(pt => pt.audioEnUrl || pt.enStartSec) || partAvail("en") || custAvail("en"),
+                      zh: points.some(pt => pt.audioZhUrl || pt.zhStartSec) || partAvail("zh") || custAvail("zh"),
+                      ko: points.some(pt => pt.audioKoUrl || pt.koStartSec) || partAvail("ko") || custAvail("ko") };
       const disp = jaText || condPointLabel(point);
       const texts = disp ? { ja: disp, en: disp, zh: disp, ko: disp } : null;
       return { ja, en: [], point, points, texts, avail, addedJa };
@@ -1467,7 +1513,7 @@
     el.style.filter = nv.cond.bright !== 1 ? `brightness(${nv.cond.bright})` : "";
     const cur = condCurrentIdx(loc, phase);
     const sig = JSON.stringify([nv.cond.screen, nv.cond.sel, nv.cond.spotSel, nv.cond.spotFrom, nv.cond.spotTab,
-      nv.cond.method, nv.cond.transfer, nv.cond.transfers, nv.cond.pre, nv.cond.langs, nv.cond.spotLangs, nv.cond.doors, nv.cond.added, [...nv.cond.done],
+      nv.cond.method, nv.cond.transfer, nv.cond.transfers, nv.cond.pre, nv.cond.langs, nv.cond.spotLangs, nv.cond.doors, nv.cond.doorDefault, nv.cond.added, [...nv.cond.done],
       nv.cond.volume, nv.cond.volOpen, nv.cond.paused, nv.cond.repeat, cur, condAutoIdx(loc, phase), nv.ev.length, nv.pointSig, nv.cond.nowLang, nv.cond.nowText]);
     if (sig === nv.cond.sig) return;
     nv.cond.sig = sig;
@@ -1569,6 +1615,18 @@
     };
     const items = [];
     for (const token of condOrder(point.company)) {
+      const cuM = condCustomTokenRe.exec(token);
+      if (cuM) { // 会社任意音声（1.16.28）。音声のある言語だけ鳴る
+        const lang = cuM[2];
+        if (!nv.cond.langs[lang]) continue;
+        const cu = condCompanyCustoms(point.company).find(x => x.id === cuM[1]);
+        const url = cu && cu.audio && cu.audio[lang];
+        if (url) items.push({ url, from: null, to: null, lang,
+          label: cu.label || "任意音声", text: cu.text || "",
+          displayText: cu.text || cu.label || "任意音声",
+          kind: "main", sceneId: scene.id });
+        continue;
+      }
       const [kind, lang] = token.includes(":") ? token.split(":") : ["main", token];
       if (!nv.cond.langs[lang]) continue;
       const cap = condCap(lang);
@@ -1902,7 +1960,14 @@
     if (!t) return;
     const act = t.dataset.act, v = t.dataset.v;
     const rerender = () => { nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase); };
-    if (act === "door") { condToggleWithTotal(() => { nv.cond.doors[t.dataset.scene] = v; }); condSaveSettings(); rerender(); }
+    if (act === "door") {
+      condToggleWithTotal(() => {
+        nv.cond.doors[t.dataset.scene] = v;
+        nv.cond.doorDefault = v; // 前回設定として保持し、未設定場面の初期値にする（1.16.28）
+      });
+      lsSet("tuts4_cond_door_default", v);
+      condSaveSettings(); rerender();
+    }
     else if (act === "scene") { if (!e.target.closest("[data-act='door']")) condOpenScene(v); }
     else if (act === "method") { nv.cond.method = v; nv.cond.autoArmed.clear(); nv.cond.autoPending = null; condSaveSettings(); rerender(); }
     else if (act === "lang") { nv.cond.langs[v] = !nv.cond.langs[v]; condSaveSettings(); rerender(); }
