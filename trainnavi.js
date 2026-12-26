@@ -1,4 +1,9 @@
-// trainnavi.js v1.16.29
+// trainnavi.js v1.16.30
+// 1.16.30: 車掌タブ一覧の扉方向切替を場面別に限定（ユーザー報告）。
+//        1行を変更しても、デフォルトのままの他行が一緒に動かないよう、
+//        クリック時に doorDefault と端末全体の前回設定を上書きしない。
+//        初期デフォルト（保存済み doorDefault／地点 doorSide／旧会社設定）
+//        と場面個別設定の保存・復元は従来どおり。
 // 1.16.29: 任意放送・再生順・扉が開く側を地点側へ（ユーザー訂正、
 //        navi_conductor.html 1.4.11）。扉が開く側は地点ごとの設定
 //        point.doorSide（left/right）を、場面ごとの切替の次に優先
@@ -1027,8 +1032,9 @@
       const stop = condStopPoints(scene.k).find(x => x.doorSide === "left" || x.doorSide === "right");
       if (stop) return stop.doorSide;
     }
-    // 未設定の場面は前回設定を初期値にする（1.16.28。ユーザー指示）。
-    // 前回設定が無ければ会社別設定の扉左右（到着場面のみ。旧データ）、
+    // 未設定の場面は保存済みの初期デフォルトを使う（1.16.28／1.16.30）。
+    // 場面別切替ではこのデフォルト自体を変更しないため、他場面は動かない。
+    // デフォルトが無ければ会社別設定の扉左右（到着場面のみ。旧データ）、
     // それも無ければ「無し」
     if (["left", "right", "none"].includes(nv.cond.doorDefault))
       return nv.cond.doorDefault;
@@ -1977,11 +1983,12 @@
     const act = t.dataset.act, v = t.dataset.v;
     const rerender = () => { nv.cond.sig = ""; renderCond(nv.lastLoc, nv.lastPhase); };
     if (act === "door") {
+      // 場面別切替はその場面だけに効かせる（1.16.30）。doorDefault や
+      // 端末全体の前回設定まで上書きすると、デフォルトのままの他場面も
+      // 一緒に動いてしまうため、ここでは更新しない。
       condToggleWithTotal(() => {
         nv.cond.doors[t.dataset.scene] = v;
-        nv.cond.doorDefault = v; // 前回設定として保持し、未設定場面の初期値にする（1.16.28）
       });
-      lsSet("tuts4_cond_door_default", v);
       condSaveSettings(); rerender();
     }
     else if (act === "scene") { if (!e.target.closest("[data-act='door']")) condOpenScene(v); }
