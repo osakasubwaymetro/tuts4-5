@@ -1,4 +1,8 @@
-// trainnavi.js v1.16.31
+// trainnavi.js v1.16.32
+// 1.16.32: 地点独自順（parts）の本編・乗換で、英語等の表示が
+//        「英：本編」になっていたのを修正（ユーザー報告）。表示は
+//        従来どおり全言語とも日本語文（本編は textJa、乗換は
+//        textTransferJa）を出す。
 // 1.16.31: 任意放送を再生順では言語ごとに分けた（ユーザー要望、
 //        navi_conductor.html 1.4.12）。任意放送パーツは言語ごとに
 //        1パーツ（lang＋その言語の音声だけ）になり、再生順の位置で
@@ -1599,7 +1603,16 @@
           }
           if (!langs[q.lang]) continue;
           const label = q.label || ({ main: "本編", transfer: "乗換", door: "扉開案内", spot: "初期設定啓発", custom: "音声" })[q.kind] || "音声";
-          const displayText = q.text || label;
+          // 表示は全言語とも日本語文（1.16.32）。英語パーツ自体に
+          // 文が無いと「英：本編」になっていた。
+          const jaTextOf = kind => {
+            const jaPart = point.parts.find(x => x.kind === kind && x.lang === "ja" && x.text);
+            if (jaPart) return jaPart.text;
+            return kind === "transfer" ? (point.textTransferJa || "")
+              : (point.textJa || point.text || "");
+          };
+          const displayText = (q.kind === "main" || q.kind === "transfer")
+            ? (jaTextOf(q.kind) || q.text || label) : (q.text || label);
           if (q.kind === "door") {
             for (const side of ["left", "right"]) {
               const part = cfg && cfg.door && cfg.door[side] && cfg.door[side][q.lang];
