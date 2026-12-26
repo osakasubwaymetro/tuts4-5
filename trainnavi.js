@@ -1,4 +1,9 @@
-// trainnavi.js v1.16.30
+// trainnavi.js v1.16.31
+// 1.16.31: 任意放送を再生順では言語ごとに分けた（ユーザー要望、
+//        navi_conductor.html 1.4.12）。任意放送パーツは言語ごとに
+//        1パーツ（lang＋その言語の音声だけ）になり、再生順の位置で
+//        その言語だけ鳴る。旧形式（1パーツに4言語分）は従来どおり
+//        その位置で日英中韓の順に展開する。
 // 1.16.30: 車掌タブ一覧の扉方向切替を場面別に限定（ユーザー報告）。
 //        1行を変更しても、デフォルトのままの他行が一緒に動かないよう、
 //        クリック時に doorDefault と端末全体の前回設定を上書きしない。
@@ -1569,22 +1574,25 @@
         for (const q of point.parts) {
           if (!q) continue;
           if (q.kind === "custom") {
-            // 任意音声（1.16.27）：1パーツ＝4言語分。放送言語ONの言語を
-            // 日英中韓の順にこの位置で展開する
+            // 任意音声：言語ごとに1パーツ（1.16.31）。そのパーツの
+            // 言語だけこの位置で鳴る。旧形式（1パーツに4言語分）は
+            // 従来どおり日英中韓の順にこの位置で展開する。
             const label = q.label || "音声";
             const audio = {};
             if (q.audio && typeof q.audio === "object")
               for (const [l] of COND_LANGS) if (q.audio[l]) audio[l] = q.audio[l];
             if (q.audioUrl && !audio[q.lang || "ja"]) audio[q.lang || "ja"] = q.audioUrl;
+            const playLangs = Object.keys(audio).length > 1
+              ? COND_LANGS : COND_LANGS.filter(([l]) => l === (q.lang || "ja"));
             let pushed = false;
-            for (const [l] of COND_LANGS) {
+            for (const [l] of playLangs) {
               if (!langs[l] || !audio[l]) continue;
               out.push({ url: audio[l], from: null, to: null, lang: l, label,
                          text: q.text || "", displayText: q.text || label,
                          kind: "main", sceneId: scene.id });
               pushed = true;
             }
-            if (!pushed && langs.ja && q.text)
+            if (!pushed && langs.ja && q.text && (q.lang === "ja" || Object.keys(audio).length > 1))
               out.push({ tts: q.text.split(/(?<=。)/).filter(Boolean), lang: "ja", label,
                          text: q.text, displayText: q.text, kind: "main", sceneId: scene.id });
             continue;

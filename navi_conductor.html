@@ -4,7 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Train Navi 車内放送（運営）</title>
-<!-- version: 1.4.11 -->
+<!-- version: 1.4.12 -->
+<!-- 1.4.12: 任意放送を再生順では言語ごとに分けた（ユーザー要望、
+     trainnavi.js 1.16.31）。編集欄は1件のまま日英中韓の音声を
+     入れられるが、内部では言語ごとのパーツ（id末尾 __ja/__en 等）
+     になり、再生順リストで日本語と英語を別々に並び替えられる
+     （例：任意日本語→本編日本語→任意英語→本編英語）。既存の
+     4言語入り任意放送は編集を開いた時に言語ごとへ展開する。 -->
 <!-- 1.4.11: 任意放送・再生順・扉が開く側を会社別設定から
      「3. ポイントの内容」（地点編集）へ移した（ユーザー訂正、
      trainnavi.js 1.16.29）。日本語文の下の音声アップロードと
@@ -1156,7 +1162,7 @@ function editPoint(id) {
   selSpotIds = Array.isArray(p.spotIds) ? [...p.spotIds] : [];
   renderSpotIdChoices();
   formParts = (Array.isArray(p.parts) && p.parts.length)
-    ? p.parts.map(q => normalizeCustomPart({ ...q, ...(q.audio ? { audio: { ...q.audio } } : {}) }))
+    ? expandCustomParts(p.parts.map(q => ({ ...q, ...(q.audio ? { audio: { ...q.audio } } : {}) })))
     : synthesizeParts(p);
   partsDirty = Array.isArray(p.parts) && p.parts.length > 0;
   formDoorSide = (p.doorSide === "left" || p.doorSide === "right") ? p.doorSide : "";
@@ -1240,23 +1246,25 @@ $("btnAdd").onclick = async () => {
   }
   // パーツ構成で選んだまま未アップロードのファイルも先に上げる（1.4.8）。
   // 任意音声はダイアログで選んだ言語別ファイル（1.4.9）
+  for (const g of customGroups()) {
+    for (const [lang, , name] of LANGS) {
+      const f = partPendingFiles.get(g.gid + ":" + lang);
+      if (!f) continue;
+      $("formMsg").textContent = `任意放送の${name}音声をアップロード中…`;
+      try {
+        const d = await uploadFileToWorker(f);
+        partsDirty = true;
+        const q = customPartForLang(g.gid, lang, true);
+        if (!q) throw new Error("任意放送が見つかりません");
+        q.audio = { [lang]: d.url };
+        normalizeCustomPart(q);
+        partPendingFiles.delete(g.gid + ":" + lang);
+      } catch (e) { $("btnAdd").disabled = false; return msg(`任意放送の${name}音声アップロード失敗: ` + e.message); }
+    }
+  }
   for (let i = 0; i < formParts.length; i++) {
     const q = formParts[i];
-    if (q.kind === "custom") {
-      for (const [lang, , name] of LANGS) {
-        const f = partPendingFiles.get(q.id + ":" + lang);
-        if (!f) continue;
-        $("formMsg").textContent = `パーツ${i + 1}の${name}音声をアップロード中…`;
-        try {
-          const d = await uploadFileToWorker(f);
-          partsDirty = true;
-          q.audio = { ...partAudioMap(q), [lang]: d.url };
-          normalizeCustomPart(q);
-          partPendingFiles.delete(q.id + ":" + lang);
-        } catch (e) { $("btnAdd").disabled = false; return msg(`パーツ${i + 1}の${name}音声アップロード失敗: ` + e.message); }
-      }
-      continue;
-    }
+    if (q.kind === "custom") continue;
     const input = document.querySelector(`[data-part-file="${i}"]`);
     const f = input && input.files && input.files[0];
     if (!f) continue;
@@ -2222,12 +2230,40 @@ function partAudioMap(q) {
 }
 function normalizeCustomPart(q) {
   if (!q || q.kind !== "custom") return q;
+  if (!LANGS.some(([l]) => l === q.lang)) q.lang = "ja";
   const audio = partAudioMap(q);
-  if (Object.keys(audio).length) q.audio = audio; else delete q.audio;
-  q.lang = "ja"; // 言語選択は無い。互換用の固定値
-  if (audio.ja) q.audioUrl = audio.ja; else delete q.audioUrl;
+  // 任意放送は再生順では言語ごとに1パーツ（1.4.12）。
+  // 旧形式の4言語入りは expandCustomParts で展開してからここへ来る。
+  const mine = audio[q.lang] ? { [q.lang]: audio[q.lang] } : {};
+  if (Object.keys(mine).length) q.audio = mine; else delete q.audio;
+  if (q.lang === "ja" && mine.ja) q.audioUrl = mine.ja; else delete q.audioUrl;
   delete q.fromSec; delete q.toSec;
   return q;
+}
+/* 任意放送のグループID。言語別パーツの id 末尾 __ja/__en/__zh/__ko を
+   外したものが同じ任意放送。保存側Workerは id をそのまま保持するので、
+   追加フィールドなしでグループを復元できる（1.4.12）。 */
+const customGroupId = q => String(q.id || "").replace(/__(ja|en|zh|ko)$/, "");
+/* 旧形式（1パーツに4言語分の音声）を言語ごとのパーツへ展開する。
+   位置はそのまま連続で並ぶので、再生内容は変わらない。 */
+function expandCustomParts(parts) {
+  const out = [];
+  for (const q of parts) {
+    if (!q || q.kind !== "custom") { out.push(q); continue; }
+    const audio = partAudioMap(q);
+    const langs = LANGS.map(([l]) => l).filter(l => audio[l]);
+    const gid = customGroupId(q) || newPartId();
+    if (langs.length <= 1) {
+      const lang = langs[0] || (LANGS.some(([l]) => l === q.lang) ? q.lang : "ja");
+      out.push(normalizeCustomPart({ ...q, id: gid + "__" + lang, lang,
+        ...(langs.length ? { audio: { [lang]: audio[lang] } } : {}) }));
+      continue;
+    }
+    for (const lang of langs)
+      out.push(normalizeCustomPart({ ...q, id: gid + "__" + lang, lang,
+        audio: { [lang]: audio[lang] } }));
+  }
+  return out;
 }
 function partForSave(q) {
   const out = { ...q };
@@ -2290,7 +2326,7 @@ function synthesizeParts(p) {
     if (cu) { // 会社任意音声（1.4.10）。言語ごとに1パーツへ写す
       const c = (cfg.customs || []).find(x => x.id === cu.id);
       if (c && c.audio && c.audio[cu.lang])
-        out.push({ id: newPartId(), kind: "custom", lang: "ja",
+        out.push({ id: c.id + "__" + cu.lang, kind: "custom", lang: cu.lang,
           label: c.label || "任意音声",
           ...(c.text ? { text: c.text } : {}),
           audio: { [cu.lang]: c.audio[cu.lang] },
@@ -2406,7 +2442,7 @@ function refreshCompanyModeParts() {
    会社のデフォルト設定の再生順と同じ判定をこの地点に当てたもの） */
 function partHasAudio(q) {
   const company = $("fCompany").value;
-  if (q.kind === "custom") return LANGS.some(([l]) => partAudioMap(q)[l]);
+  if (q.kind === "custom") return !!partAudioMap(q)[q.lang];
   if (q.kind === "door") {
     const cfg = (condConfig.companies && condConfig.companies[company]) || {};
     return ["left", "right"].some(side =>
@@ -2416,11 +2452,8 @@ function partHasAudio(q) {
   return !!q.audioUrl;
 }
 function partOrderLabel(q) {
-  if (q.kind === "custom") {
-    const audio = partAudioMap(q);
-    const langs = LANGS.filter(([l]) => audio[l]).map(([, , name]) => name).join("・");
-    return (q.label || "任意放送") + (langs ? " " + langs : "");
-  }
+  if (q.kind === "custom")
+    return (q.label || "任意放送") + " " + partLangName(q.lang);
   if (q.kind === "main") return partLangName(q.lang);
   if (q.kind === "transfer") return "乗換" + partLangName(q.lang);
   if (q.kind === "door") return "扉開案内" + partLangName(q.lang);
@@ -2463,75 +2496,108 @@ function renderParts() {
   renderDoorSide();
 }
 /* この地点だけの任意放送（1.4.11）。名前・日本語文＋ダイアログで
-   日英中韓の音声を入れる。再生順への位置は下の再生順リストで決める。 */
+   日英中韓の音声を入れる。編集欄は1件だが、内部では言語ごとの
+   パーツに分かれていて、再生順リストでは言語ごとに別々に
+   並び替えられる（1.4.12）。 */
+function customGroups() {
+  const groups = [], byId = new Map();
+  formParts.forEach((q, i) => {
+    if (q.kind !== "custom") return;
+    const gid = customGroupId(q);
+    if (!byId.has(gid)) { const g = { gid, items: [] }; byId.set(gid, g); groups.push(g); }
+    byId.get(gid).items.push({ q, i });
+  });
+  for (const g of groups) {
+    g.rep = g.items[0].q;
+    g.audio = {};
+    for (const { q } of g.items) Object.assign(g.audio, partAudioMap(q));
+  }
+  return groups;
+}
+function customPartForLang(gid, lang, create) {
+  const g = customGroups().find(x => x.gid === gid);
+  if (!g) return null;
+  let item = g.items.find(({ q }) => q.lang === lang);
+  if (item) return item.q;
+  if (!create) return null;
+  const q = { id: gid + "__" + lang, kind: "custom", lang,
+    label: g.rep.label || "任意放送", ...(g.rep.text ? { text: g.rep.text } : {}) };
+  const lastIdx = Math.max(...g.items.map(({ i }) => i));
+  formParts.splice(lastIdx + 1, 0, q);
+  return q;
+}
 function renderCustoms() {
   const box = $("fCustoms");
   if (!box) return;
-  const customs = formParts.map((q, i) => [q, i]).filter(([q]) => q.kind === "custom");
-  if (!customs.length) { box.innerHTML = ""; return; }
-  box.innerHTML = customs.map(([q, i], ci) => {
-    const audio = partAudioMap(q);
+  const groups = customGroups();
+  if (!groups.length) { box.innerHTML = ""; return; }
+  box.innerHTML = groups.map((g, ci) => {
+    const q = g.rep, audio = g.audio;
     const setNames = LANGS.filter(([l]) => audio[l]).map(([, , name]) => name);
     const langBoxes = LANGS.map(([lang, , name]) => {
-      const pending = partPendingFiles.get(q.id + ":" + lang);
+      const pending = partPendingFiles.get(g.gid + ":" + lang);
       return `<div class="langbox"><h3>${name}</h3>
         <div class="row" style="align-items:center">
-          <div style="flex:1 1 200px"><input type="file" data-part-custom-file="${i}:${lang}" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
-          <div style="flex:0 0 auto"><button class="sub" type="button" data-part-custom-upload="${i}:${lang}">${name}音声をアップロード</button></div>
+          <div style="flex:1 1 200px"><input type="file" data-part-custom-file="${g.gid}:${lang}" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac" style="width:100%"></div>
+          <div style="flex:0 0 auto"><button class="sub" type="button" data-part-custom-upload="${g.gid}:${lang}">${name}音声をアップロード</button></div>
         </div>
-        <div class="mut" data-part-custom-msg="${i}:${lang}">${audio[lang]
-          ? `<span class="ok">設定中:</span> ${esc(audio[lang])}${dlBtnHtml(audio[lang], formSectionBase() + "_" + (q.label || "任意放送") + "_" + name)} <button class="sm sub" type="button" data-part-custom-clear="${i}:${lang}">外す</button>`
+        <div class="mut" data-part-custom-msg="${g.gid}:${lang}">${audio[lang]
+          ? `<span class="ok">設定中:</span> ${esc(audio[lang])}${dlBtnHtml(audio[lang], formSectionBase() + "_" + (q.label || "任意放送") + "_" + name)} <button class="sm sub" type="button" data-part-custom-clear="${g.gid}:${lang}">外す</button>`
           : `${name}音声は未設定です`}${pending ? `<br>選択中: ${esc(pending.name)}（未アップロード。追加・更新時にも自動で上がります）` : ""}</div>
       </div>`;
     }).join("");
-    return `<div class="partrow" data-custom-row="${i}">
+    return `<div class="partrow" data-custom-row="${g.items[0].i}" data-custom-group="${g.gid}">
       <div class="prow">
         <span class="pnum">${ci + 1}</span>
-        <input type="text" data-custom-label="${i}" value="${esc(q.label || "")}" placeholder="名前（例：到着案内）">
-        <button class="sub sm" type="button" data-custom-play="${i}">▶</button>
-        <button class="sub sm ng" type="button" data-custom-del="${i}" style="color:#fff">削除</button>
+        <input type="text" data-custom-label="${g.gid}" value="${esc(q.label || "")}" placeholder="名前（例：到着案内）">
+        <button class="sub sm" type="button" data-custom-play="${g.gid}">▶</button>
+        <button class="sub sm ng" type="button" data-custom-del="${g.gid}" style="color:#fff">削除</button>
       </div>
       <div class="prow" style="margin-top:6px">
-        <textarea data-custom-text="${i}" placeholder="日本語文／再生表示（例：まもなく、新大阪、新大阪です）">${esc(q.text || "")}</textarea>
+        <textarea data-custom-text="${g.gid}" placeholder="日本語文／再生表示（例：まもなく、新大阪、新大阪です）">${esc(q.text || "")}</textarea>
       </div>
       <div class="prow" style="margin-top:6px">
-        <button class="sub" type="button" data-part-custom-open="${i}">音声アップロード</button>
-        <span class="mut audiostate">${setNames.length ? `設定済み：${setNames.join("・")}` : "音声は未設定です（再生順には出ません。文だけなら読み上げ）"}</span>
-        <dialog class="audiodlg" data-part-custom-dlg="${i}" aria-label="任意放送の音声アップロード">
+        <button class="sub" type="button" data-part-custom-open="${g.gid}">音声アップロード</button>
+        <span class="mut audiostate">${setNames.length ? `設定済み：${setNames.join("・")}（再生順では言語ごとに分かれます）` : "音声は未設定です（再生順には出ません。文だけなら読み上げ）"}</span>
+        <dialog class="audiodlg" data-part-custom-dlg="${g.gid}" aria-label="任意放送の音声アップロード">
           <div class="dlghead"><h2>${esc(q.label || "任意放送")}の音声アップロード</h2>
-            <button class="sub" type="button" data-part-custom-close="${i}">閉じる</button></div>
-          <div class="mut">言語ごとに音声を追加できます（mp3 / m4a / wav / ogg / aac、8MBまで）。閉じても選択中のファイルや入力は消えません。再生は放送言語ONの言語が日本語・英語・中国語・韓国語の順に鳴ります。</div>
+            <button class="sub" type="button" data-part-custom-close="${g.gid}">閉じる</button></div>
+          <div class="mut">言語ごとに音声を追加できます（mp3 / m4a / wav / ogg / aac、8MBまで）。閉じても選択中のファイルや入力は消えません。再生順リストでは言語ごとに別項目になるので、日本語と英語を別々に並び替えられます。放送言語OFFの言語は飛ばして鳴ります。</div>
           ${langBoxes}
         </dialog>
       </div>
     </div>`;
   }).join("");
   const changed = () => { partsDirty = true; syncPartsToLegacy(); };
+  const groupParts = gid => formParts.filter(q => q.kind === "custom" && customGroupId(q) === gid);
   box.querySelectorAll("[data-custom-label]").forEach(el => el.oninput = () => {
     partsDirty = true;
-    formParts[Number(el.dataset.customLabel)].label = el.value.trim();
+    for (const q of groupParts(el.dataset.customLabel)) q.label = el.value.trim();
     renderPointOrder();
   });
   box.querySelectorAll("[data-custom-text]").forEach(el => el.oninput = () => {
     partsDirty = true;
-    formParts[Number(el.dataset.customText)].text = el.value;
+    for (const q of groupParts(el.dataset.customText)) q.text = el.value;
   });
   box.querySelectorAll("[data-custom-del]").forEach(el => el.onclick = () => {
-    const gone = formParts[Number(el.dataset.customDel)];
-    if (gone) for (const [l] of LANGS) partPendingFiles.delete(gone.id + ":" + l);
-    formParts.splice(Number(el.dataset.customDel), 1);
+    const gid = el.dataset.customDel;
+    for (const [l] of LANGS) partPendingFiles.delete(gid + ":" + l);
+    formParts = formParts.filter(q => !(q.kind === "custom" && customGroupId(q) === gid));
     renderParts(); changed();
   });
   box.querySelectorAll("[data-custom-play]").forEach(el => el.onclick = () => {
-    const i = Number(el.dataset.customPlay);
-    previewPartsList([formParts[i]], $("fCompany").value, null, [i]);
+    const gid = el.dataset.customPlay;
+    const items = formParts.map((q, i) => ({ q, i }))
+      .filter(({ q }) => q.kind === "custom" && customGroupId(q) === gid)
+      .sort((a, b) => LANGS.findIndex(([l]) => l === a.q.lang) - LANGS.findIndex(([l]) => l === b.q.lang));
+    previewPartsList(items.map(({ q }) => q), $("fCompany").value, null, items.map(({ i }) => i));
   });
-  const reopenCustomDlg = i => {
-    const dlg = box.querySelector(`[data-part-custom-dlg="${i}"]`);
+  const reopenCustomDlg = gid => {
+    const dlg = box.querySelector(`[data-part-custom-dlg="${gid}"]`);
     if (dlg && !dlg.open) dlg.showModal();
   };
   box.querySelectorAll("[data-part-custom-open]").forEach(el => el.onclick = () =>
-    reopenCustomDlg(Number(el.dataset.partCustomOpen)));
+    reopenCustomDlg(el.dataset.partCustomOpen));
   box.querySelectorAll("[data-part-custom-close]").forEach(el => el.onclick = () => {
     const dlg = box.querySelector(`[data-part-custom-dlg="${el.dataset.partCustomClose}"]`);
     if (dlg) dlg.close();
@@ -2539,40 +2605,36 @@ function renderCustoms() {
   box.querySelectorAll("[data-part-custom-dlg]").forEach(dlg =>
     dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); }));
   box.querySelectorAll("[data-part-custom-file]").forEach(el => el.onchange = () => {
-    const [i, lang] = el.dataset.partCustomFile.split(":");
-    const q = formParts[Number(i)];
+    const [gid, lang] = el.dataset.partCustomFile.split(":");
     const f = el.files && el.files[0];
-    if (q && f) partPendingFiles.set(q.id + ":" + lang, f);
-    else if (q) partPendingFiles.delete(q.id + ":" + lang);
+    if (f) partPendingFiles.set(gid + ":" + lang, f);
+    else partPendingFiles.delete(gid + ":" + lang);
   });
   box.querySelectorAll("[data-part-custom-clear]").forEach(el => el.onclick = () => {
-    const [i, lang] = el.dataset.partCustomClear.split(":");
-    const q = formParts[Number(i)];
+    const [gid, lang] = el.dataset.partCustomClear.split(":");
+    const q = customPartForLang(gid, lang, false);
     if (!q) return;
-    const audio = partAudioMap(q);
-    delete audio[lang];
-    q.audio = audio;
-    normalizeCustomPart(q);
-    partPendingFiles.delete(q.id + ":" + lang);
-    renderParts(); changed(); reopenCustomDlg(Number(i));
+    if (groupParts(gid).length > 1) formParts = formParts.filter(x => x !== q);
+    else { delete q.audio; delete q.audioUrl; }
+    partPendingFiles.delete(gid + ":" + lang);
+    renderParts(); changed(); reopenCustomDlg(gid);
   });
   box.querySelectorAll("[data-part-custom-upload]").forEach(el => el.onclick = async () => {
-    const [i, lang] = el.dataset.partCustomUpload.split(":");
-    const idx = Number(i);
-    const q = formParts[idx];
-    if (!q) return;
-    const input = box.querySelector(`[data-part-custom-file="${i}:${lang}"]`);
-    const f = (input && input.files && input.files[0]) || partPendingFiles.get(q.id + ":" + lang);
-    const msgEl = box.querySelector(`[data-part-custom-msg="${i}:${lang}"]`);
+    const [gid, lang] = el.dataset.partCustomUpload.split(":");
+    const input = box.querySelector(`[data-part-custom-file="${gid}:${lang}"]`);
+    const f = (input && input.files && input.files[0]) || partPendingFiles.get(gid + ":" + lang);
+    const msgEl = box.querySelector(`[data-part-custom-msg="${gid}:${lang}"]`);
     el.disabled = true;
     if (msgEl) msgEl.textContent = "アップロード中…";
     try {
       const d = await uploadFileToWorker(f);
       partsDirty = true;
-      q.audio = { ...partAudioMap(q), [lang]: d.url };
+      const q = customPartForLang(gid, lang, true);
+      if (!q) throw new Error("任意放送が見つかりません");
+      q.audio = { [lang]: d.url };
       normalizeCustomPart(q);
-      partPendingFiles.delete(q.id + ":" + lang);
-      renderParts(); changed(); reopenCustomDlg(idx);
+      partPendingFiles.delete(gid + ":" + lang);
+      renderParts(); changed(); reopenCustomDlg(gid);
     } catch (e) {
       if (msgEl) msgEl.innerHTML = `<span class="ngt">アップロード失敗: ${esc(e.message)}</span>`;
     } finally { el.disabled = false; }
@@ -2625,12 +2687,12 @@ function renderPointOrder() {
 }
 $("btnCustomAdd").onclick = () => {
   if (!formParts.length) formParts = synthesizeParts(formPointPseudo());
-  const q = { id: newPartId(), kind: "custom", lang: "ja", label: "任意放送" };
+  const q = { id: newPartId() + "__ja", kind: "custom", lang: "ja", label: "任意放送" };
   formParts.push(q);
   partsDirty = true; // 任意放送はこの地点だけなので地点独自順になる
   renderParts();
   syncPartsToLegacy();
-  const row = document.querySelector(`[data-custom-row="${formParts.length - 1}"]`);
+  const row = document.querySelector(`[data-custom-group="${customGroupId(q)}"]`);
   if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
   const text = row && row.querySelector("[data-custom-text]");
   if (text) text.focus();
@@ -2675,6 +2737,7 @@ function partPreviewUrl(q, company) {
     return { url: "", text: "" };
   }
   if (q.kind === "spot") return { url: spotAudioMap(company, q.spotId)[q.lang] || "", text: "" };
+  if (q.kind === "custom") return { url: partAudioMap(q)[q.lang] || "", text: q.text || "" };
   return { url: q.audioUrl || "", text: q.text || "",
            fromSec: q.fromSec || null, toSec: q.toSec || null };
 }
