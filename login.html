@@ -8,7 +8,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ログイン | tuts4</title>
-<!-- version: 2.2.0 -->
+<!-- version: 2.3.0 -->
+<!-- 2.3.0: ネイティブアプリ（WKWebView）対応。?native=1 で開かれた時は
+           ログイン成功後に trainnavi://login?... へ戻してアプリ側の
+           localStorageへ引き継ぐ（GISポップアップがWebViewで白画面になるため、
+           アプリはASWebAuthenticationSessionでこのページを開く）。
+           ?next=settings.html の時はログイン後にそのページへ（紐付け直し用） -->
 <!-- 2.2.0: 運営ログインのユーザー名を固定（自由入力欄を廃止）。他の名前でこのフォームから
            ログインできないように修正 -->
 <!-- 2.1.1: キャッシュ対策（no-cacheメタタグ）を追加 -->
@@ -245,6 +250,27 @@ async function submitLink() {
   }
 }
 
+// ログイン後の遷移。ネイティブアプリ経由（?native=1）なら結果をアプリへ返し、
+// ?next= があればそのページへ（native付きで引き継ぐ）、通常はindex.htmlへ。
+function afterLogin(usernameValue) {
+  const params = new URLSearchParams(location.search);
+  const next = params.get("next");
+  if (params.get("native") === "1" && !next) {
+    const q = new URLSearchParams({
+      username: usernameValue,
+      accessKey: localStorage.getItem("accessKey") || "",
+      loginVersion: localStorage.getItem("loginVersion") || "2"
+    });
+    window.location.href = "trainnavi://login?" + q.toString();
+    return;
+  }
+  if (next && /^[a-z0-9_-]+\.html$/i.test(next)) {
+    window.location.href = next + (params.get("native") === "1" ? "?native=1" : "");
+    return;
+  }
+  window.location.href = "index.html";
+}
+
 function finishLogin(usernameValue) {
   localStorage.setItem("username", usernameValue);
   localStorage.setItem("accessKey", VALID_KEYS[0]); // 既存機能との互換のため設定
@@ -260,7 +286,7 @@ function finishLogin(usernameValue) {
   if (googleMsg) { googleMsg.style.color = "green"; googleMsg.textContent = `ログイン成功！（${usernameValue}）`; }
   if (linkMsg) { linkMsg.style.color = "green"; linkMsg.textContent = `ログイン成功！（${usernameValue}）`; }
 
-  setTimeout(() => window.location.href = "index.html", 800);
+  setTimeout(() => afterLogin(usernameValue), 800);
 }
 
 function toggleAdminForm() {
@@ -296,7 +322,7 @@ function login() {
 
     msg.style.color = "green";
     msg.textContent = "ログイン成功！";
-    setTimeout(() => window.location.href = "index.html", 800);
+    setTimeout(() => afterLogin(username), 800);
   } else {
     msg.textContent = "アクセスキーが間違っています。";
     msg.style.color = "red";

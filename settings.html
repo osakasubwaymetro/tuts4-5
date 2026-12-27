@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="ja">
-<!-- version: 1.9.1 -->
+<!-- version: 1.9.2 -->
+<!-- 1.9.2: ネイティブアプリ経由（?native=1）の紐付け直し完了時に
+           trainnavi://relinked へ戻してアプリへ帰す -->
 <!-- 1.9.1: 運営設定に車内放送ページ（navi_conductor.html）へのリンクを追加し、地点放送と分けた -->
 <!-- 1.9.0: 運営設定セクションに「カスタム音声再生位置の設定」（navi_points.html、
            Train Navi地点音声の登録画面）へのリンクを追加 -->
@@ -623,6 +625,9 @@ async function handleRelink(response) {
 
     relinkMsg.style.color = "green";
     relinkMsg.textContent = "このGoogleアカウントを紐付けました。次回からこちらでログインできます。";
+    if (new URLSearchParams(location.search).get("native") === "1") {
+      setTimeout(() => window.location.href = "trainnavi://relinked", 800);
+    }
   } catch (e) {
     relinkMsg.style.color = "red";
     relinkMsg.textContent = "通信エラーが発生しました。";
