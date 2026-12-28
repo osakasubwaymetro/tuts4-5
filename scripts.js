@@ -1,4 +1,10 @@
-// version: 1.63.8
+// version: 1.63.9
+// 1.63.9: 「過去の乗車記録から選ぶ」のダイヤ候補の併結まとめで、貫通判定を
+//         選択中の路線ではなく、その運用の所属路線（ダイヤ一覧の「路線」列）の
+//         設定で見るようにした（trainpos.js 1.48.5 と同じ判定）。所属路線のどれかが
+//         「併結TRUEかつ貫通でない」なら併結にまとめ（例：1935Eは東海道本線等が所属）、
+//         所属が貫通路線だけ（京阪本線・山手線等）の候補は従来どおり分ける。
+//         所属が分からない候補は従来どおり選択中の路線で判定する。
 // 1.63.8: 「過去の乗車記録から選ぶ」のダイヤ候補で、同じ列車が運番表記違いで2件出る
 //         重複を修正（例：有楽町線 B1727S が運番27Sと727の2件）。同じ時刻＋同じ列車番号＋
 //         同じ行先の候補が複数ある場合、運番が数字3桁（727等）／P+数字3桁（P773等）の方を
@@ -686,6 +692,24 @@ function isThroughRoute(routeVal) {
   if (!row) return false;
   const v = row["貫通"];
   return v === true || v === 1 || ["true", "TRUE", "True", "1", "はい", "有", "✓"].includes(String(v == null ? "" : v).trim());
+}
+// 候補（運用）の所属路線の設定で「併結にまとめない（貫通オンリー）」かどうかを見る（1.63.9）。
+// diagRoutes はダイヤ一覧の「路線」列。どれかが「併結TRUEかつ貫通でない」ならまとめる（false）。
+// 貫通路線だけが所属なら分ける（true）。所属が分からない時は fallback（選択中の路線の判定）を使う。
+function candidateThroughOnly(c, fallback) {
+  const routes = (c && c.diagRoutes) || [];
+  if (!routes.length || !allrouteData || !allrouteData.length) return !!fallback;
+  const flagTrue = v => v === true || v === 1 || ["true", "TRUE", "True", "1", "はい", "有", "✓"].includes(String(v == null ? "" : v).trim());
+  let known = false, through = false;
+  for (const routeVal of routes) {
+    const row = allrouteData.find(r => r["路線"] === routeVal && (!c.diagCompany || r["会社"] === c.diagCompany))
+      || allrouteData.find(r => r["路線"] === routeVal);
+    if (!row) continue;
+    known = true;
+    if (flagTrue(row["併結"]) && !flagTrue(row["貫通"])) return false;
+    if (flagTrue(row["貫通"])) through = true;
+  }
+  return known ? through : !!fallback;
 }
 function updateFormationBoxVisibility() {
   const box = document.getElementById("formationBox");
@@ -2003,10 +2027,10 @@ async function getDiagramCandidates(routeVal, boardingStation, todayIsWeekendTyp
       if (!bounds.length && !types.some(Boolean)) return;
       if (bounds.length) {
         bounds.forEach((b, i) => {
-          results.push({ isDiagram: true, time, unban: d["運番"], diagId: d["ID"], diagCompany: d["会社"] || "", trainNumber, isExtra, type: types[i] || types[0] || "", bound: b });
+          results.push({ isDiagram: true, time, unban: d["運番"], diagId: d["ID"], diagCompany: d["会社"] || "", diagRoutes: String(d["路線"] || "").split(",").map(s => s.trim()).filter(Boolean), trainNumber, isExtra, type: types[i] || types[0] || "", bound: b });
         });
       } else {
-        results.push({ isDiagram: true, time, unban: d["運番"], diagId: d["ID"], diagCompany: d["会社"] || "", trainNumber, isExtra, type: "", bound: "" });
+        results.push({ isDiagram: true, time, unban: d["運番"], diagId: d["ID"], diagCompany: d["会社"] || "", diagRoutes: String(d["路線"] || "").split(",").map(s => s.trim()).filter(Boolean), trainNumber, isExtra, type: "", bound: "" });
       }
     });
     perSheet[di] = results;
@@ -2322,8 +2346,9 @@ function mergeCoupledDiagram(list, noMerge) {
     if (!c.trainNumber || !isThreeDigitUnban(c.unban)) return true;
     return !trainKeysWithOtherUnban.has([formatHM(c.time), c.trainNumber, c.bound || ""].join("|"));
   });
-  // 路線マスタの「貫通」がTRUEの路線（複々線で、同じ分に出る別々の列車が並ぶ等）は、同じ時刻でも併結とみなさず、そのまま別々の候補にする（1.61.0）
-  if (noMerge) return list.slice();
+  // 貫通オンリーの運用（複々線で、同じ分に出る別々の列車が並ぶ等）は、同じ時刻でも
+  // 併結とみなさず、そのまま別々の候補にする（1.61.0）。判定は選択中の路線ではなく
+  // 運用の所属路線の設定で見る（1.63.9）。noMerge は所属が分からない時の控え。
   // 併結とみなすのは「同じ時刻＋同じ列車番号」の候補だけ（1.63.6）。同じ分に出る別々の列車
   // （例：京都14:30発の新快速3473M・新快速3468M・特急はるか1035M）までまとめると、
   // 連結編成数がその本数ぶん水増しされてしまう。列車番号が無い候補は時刻＋種別でまとめる。
@@ -2340,7 +2365,10 @@ function mergeCoupledDiagram(list, noMerge) {
     arr.forEach(c => { if (c.trainNumber) numCount.set(c.trainNumber, (numCount.get(c.trainNumber) || 0) + 1); });
     // 行先が空でも、同じ列車番号が2つ以上あるものは必ず併結に入れる
     arr.forEach(c => { if (c.bound || (c.trainNumber && numCount.get(c.trainNumber) > 1)) members.push(c); else rest.push(c); });
-    if (members.length >= 2) {
+    // グループ全員が貫通オンリー（所属路線の設定）なら、併結にまとめず別々の候補にする（1.63.9）
+    if (members.length >= 2 && members.every(m => candidateThroughOnly(m, noMerge))) {
+      arr.forEach(c => out.push(c));
+    } else if (members.length >= 2) {
       const first = members[0];
       out.push({
         ...first,

@@ -1,4 +1,12 @@
-// trainpos.js v1.48.4
+// trainpos.js v1.48.5
+// 1.48.5: 併結にまとめるかどうかの「貫通」判定を、表示中／並走路線ではなく、
+//         その運用の所属路線（ダイヤ一覧の「路線」列に書かれた路線）の設定で見るようにした。
+//         例：1935E（運番350＋440の併結、所属は東海道本線・上野東京ライン・高崎線等＝併結TRUE）は、
+//         山手線の並走（京浜東北線＝貫通TRUE）経由で読まれると分けて表示されていた。
+//         所属路線のどれかが「併結TRUEかつ貫通でない」なら併結にまとめ、所属が貫通路線だけ
+//         （山手線・京浜東北線・京阪本線等）の列車は従来どおり分ける。所属が分からない時は
+//         従来どおり読み込み元の路線で判定する。列車キャッシュに所属路線を持たせるため
+//         キャッシュキーを tp_trains16 に変更。scripts.js 1.63.9 も同じ判定。
 // 1.48.4: 同じ列車が運番表記違いで重複している分（有楽町線 B1727S が運番27Sと727、
 //         B1773S が73S(2)とP773 等）を、数字3桁／P+数字3桁運番の方を落として1つにした
 //         （乗車記録候補 scripts.js 1.63.8 と同じ除外。走行位置でもアイコンが2つ並んでいた）。
@@ -334,7 +342,8 @@
         bounds: [...bounds], stops,
         cars: parseInt(listRow["両数"], 10) || 0, // ダイヤ一覧の「両数」列（スタフ・Train Naviの両数に使う）
         defaultIcons: icons, // 画像URLの一覧（複数なら1秒ごとに切り替え） // ダイヤ一覧の「所定形式」列の画像URL（編成の記録が無い時に使う）
-        viaParallel: !!viaParallel // 並走路線のダイヤ一覧から取った列車（この路線のダイヤ一覧には無い）
+        viaParallel: !!viaParallel, // 並走路線のダイヤ一覧から取った列車（この路線のダイヤ一覧には無い）
+        homeRoutes: String(listRow["路線"] || "").split(",").map(x => x.trim()).filter(Boolean) // 所属路線（併結／貫通の判定に使う。1.48.5）
       });
     });
     return out;
@@ -431,7 +440,8 @@
 
   async function loadRouteTrains(ctx, onProgress, force) {
     const par = (ctx.parallelRoutes || []).filter(p => p.route && p.route !== ctx.routeVal);
-    const cacheKey = "tp_trains15_" + ctx.company + "_" + ctx.routeVal + "+" + par.map(p => p.route).sort().join(",");
+    // 1.48.5: 所属路線(homeRoutes)を持たせるためキャッシュキーを変更
+    const cacheKey = "tp_trains16_" + ctx.company + "_" + ctx.routeVal + "+" + par.map(p => p.route).sort().join(",");
     if (force) { try { localStorage.removeItem("tuts4_diagram_list_cache"); } catch (e) { /* ignore */ } }
 
     // マニフェスト（rev 一覧）。取れなければ null → 全部スプシから
@@ -687,7 +697,7 @@
   }
 
   async function loadMasters() {
-    if (st.modelRows && st.numberRows && st.aliasMap && st.sujiColor && st.throughRoutes) return;
+    if (st.modelRows && st.numberRows && st.aliasMap && st.sujiColor && st.throughRoutes && st.couplingRoutes) return;
     const get = async (name) => {
       const key = "tp_master_" + name;
       let cached = null;
@@ -707,13 +717,17 @@
     };
     const [m, n, al, sj, rt] = await Promise.all([get("model"), get("number"), get("stationalias"), get("sujitype"), get("route")]);
     // 貫通フラグ（routeタブの「貫通」列がTRUEの路線）：走行位置表示で併結にまとめない（1.39.0）
-    const thr = new Set();
+    // 併結フラグ（「併結」列がTRUEで「貫通」でない路線）：所属路線にこれがあれば併結にまとめる（1.48.5）
+    const thr = new Set(), cpl = new Set();
+    const flagTrue = v => ["true", "○", "〇", "1", "yes", "y", "✓", "☑"].includes(String(v == null ? "" : v).trim().toLowerCase());
     (rt || []).forEach(r => {
       const nm = String(r["路線"] || "").trim();
-      const v = String(r["貫通"] == null ? "" : r["貫通"]).trim().toLowerCase();
-      if (nm && (v === "true" || v === "○" || v === "〇" || v === "1" || v === "yes" || v === "y" || v === "✓" || v === "☑")) thr.add(nm);
+      if (!nm) return;
+      if (flagTrue(r["貫通"])) thr.add(nm);
+      else if (flagTrue(r["併結"])) cpl.add(nm);
     });
     st.throughRoutes = thr;
+    st.couplingRoutes = cpl;
     st.modelRows = m; st.numberRows = n;
     // 種別の色: (路線,種別) → #RRGGBB。空欄・形式が違うものは入れない
     const sc = new Map();
@@ -1982,7 +1996,18 @@
       // 併結：同じ位置（同じ区間・同じ進み具合）を同じ方向に進む、種別・行先が違う列車は1つにまとめて縦に並べて表示する
       const placed = [];
       const gm = new Map();
-      const isThru = p => !!(st.throughRoutes && st.throughRoutes.has(p.a.train.srcRoute || "")); // 貫通路線は併結しない（1.39.0）
+      // 併結にまとめるかは、表示中／並走路線ではなく運用の所属路線の設定で決める（1.48.5）。
+      // 所属路線のどれかが「併結TRUEかつ貫通でない」ならまとめる（例：1935Eは東海道本線等が所属）。
+      // 所属が貫通路線だけ（山手・京浜東北・京阪本線等）なら従来どおり分ける。
+      // 所属路線が分からない／マスタに無い時は、読み込み元の路線(srcRoute)で判定する（従来どおり）。
+      const isThru = p => {
+        const home = p.a.train.homeRoutes || [];
+        if (home.length && st.throughRoutes && st.couplingRoutes) {
+          if (home.some(r => st.couplingRoutes.has(r))) return false;
+          if (home.some(r => st.throughRoutes.has(r))) return true;
+        }
+        return !!(st.throughRoutes && st.throughRoutes.has(p.a.train.srcRoute || ""));
+      };
       placedRaw.forEach(p => {
         const ps = p.a.pos;
         if (isThru(p)) { placed.push(p); return; }

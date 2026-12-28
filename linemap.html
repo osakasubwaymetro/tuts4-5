@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.93 -->
+<!-- version: 1.33.94 -->
+<!-- 1.33.94: trainpos.js 1.48.5（併結まとめの貫通判定を所属路線の設定で見る。1935Eが山手線並走で分かれて表示される問題） -->
 <!-- 1.33.93: trainpos.js 1.48.4（運番表記違いの重複列車は数字3桁運番の方を落とす。scripts.js 1.63.8の走行位置版） -->
 <!-- 1.33.92: trainnavi.js 1.16.30（車掌タブ一覧の扉方向切替を場面別に限定） -->
 <!-- 1.33.91: trainnavi.js 1.16.29（任意放送・再生順・扉左右を地点側へ。会社はデフォルト設定） -->
@@ -723,7 +724,7 @@
 <script src="trainnavi.js?v=1.16.32"></script>
 <script src="diagram_static.js?v=1.5.0"></script>
 <script src="pass_estimate.js?v=1.0.0"></script>
-<script src="trainpos.js?v=1.48.4"></script>
+<script src="trainpos.js?v=1.48.5"></script>
 <script>initNav("乗車路線マップ確認用");</script>
 <script>
 const username = checkLogin();
