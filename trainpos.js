@@ -1,4 +1,9 @@
-// trainpos.js v1.48.3
+// trainpos.js v1.48.4
+// 1.48.4: 同じ列車が運番表記違いで重複している分（有楽町線 B1727S が運番27Sと727、
+//         B1773S が73S(2)とP773 等）を、数字3桁／P+数字3桁運番の方を落として1つにした
+//         （乗車記録候補 scripts.js 1.63.8 と同じ除外。走行位置でもアイコンが2つ並んでいた）。
+//         同じ列車番号＋同じ曜日区分＋同じ始発時刻＋同じ行先で、数字3桁でない運番の列車が
+//         ある場合だけ落とす（数字3桁運番しか無い列車や、運番違いの連結運用は消さない）。
 // 1.48.3: Train Navi の entry に会社・路線を追加（地点トリガー音声の絞り込み用。trainnavi.js 1.14.0）
 // 1.48.2: ダイヤ側で2編成以上（併結のメンバー2つ以上）が見えている列車は、その編成数を正とし、
 //         乗車記録の「連結編成数」や車番投稿の編成位置で枠をそれ以上増やさないようにした。
@@ -587,7 +592,26 @@
     return v;
   }
   function rebuildTrains() {
-    const all = (st.baseTrains || []).concat(st.extraTrains || []);
+    let all = (st.baseTrains || []).concat(st.extraTrains || []);
+    // 同じ列車が運番表記違いで重複している分は、数字3桁運番の方を落とす（1.48.4）。
+    // 例：有楽町線 B1727S が運番27Sと727、B1773S が73S(2)とP773 の2つ描かれていた。
+    // 駅名表記（池袋／池袋(有楽町)）が違うため時刻表の目印では一致しないので、
+    // 同じ列車番号＋同じ曜日区分＋同じ始発時刻＋同じ行先で判定する。数字3桁でない運番の
+    // 列車がある場合だけ落とす（数字3桁運番しか無い列車や、運番違いの連結運用は消さない）。
+    const isThreeDigitUnban = u => /^P?\d{3}$/.test(String(u || "").trim());
+    const dupTrainKey = t => {
+      const first = (t.stops || [])[0];
+      const ft = first ? (first.d != null ? first.d : first.a) : null;
+      return [t.trainNumber || "", t.dayRaw || t.dayType || "", ft == null ? "" : ft, (t.bounds || []).slice().sort().join("/")].join("|");
+    };
+    const trainKeysWithOtherUnban = new Set();
+    all.forEach(t => {
+      if (t.trainNumber && t.unban && !isThreeDigitUnban(t.unban)) trainKeysWithOtherUnban.add(dupTrainKey(t));
+    });
+    all = all.filter(t => {
+      if (!t.trainNumber || !isThreeDigitUnban(t.unban)) return true;
+      return !trainKeysWithOtherUnban.has(dupTrainKey(t));
+    });
     // 同じ運用（運番・曜日区分）の同じ列車（番号・時刻表が同じ）が2回入っていたら1つにする。
     // 1.47.2: 運用キーは運番だけにする。IDの接頭辞（休／平や路線名）が違うだけで同じ運番の
     //   別運用として並ぶことがあり（再インポートで発生）、ID込みでは重複が消えなかったため。
