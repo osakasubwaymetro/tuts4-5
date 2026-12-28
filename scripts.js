@@ -1,4 +1,8 @@
-// version: 1.63.7
+// version: 1.63.8
+// 1.63.8: 「過去の乗車記録から選ぶ」のダイヤ候補で、同じ列車が運番表記違いで2件出る
+//         重複を修正（例：有楽町線 B1727S が運番27Sと727の2件）。同じ時刻＋同じ列車番号＋
+//         同じ行先の候補が複数ある場合、運番が数字3桁（727等）／P+数字3桁（P773等）の方を
+//         落として、27S・73S(2)等の方を残す。数字3桁運番しか無い列車はそのまま残す。
 // 1.63.7: 「過去の乗車記録から選ぶ」の併結候補の右側表示に列車番号を追加。
 //         従来は併結候補だけ「運番A + 運番B」で列番が出なかったため、
 //         「3473M(運番A + 運番B)」形式にした（列番が無い場合は従来どおり運番だけ）。
@@ -2302,6 +2306,21 @@ function mergeCoupledDiagram(list, noMerge) {
     if (seenDup.has(k)) return false;
     seenDup.add(k);
     return true;
+  });
+  // 同じ列車が運番表記違いで重複している分は、数字3桁運番の方を落とす（1.63.8）。
+  // 例：有楽町線 B1727S が運番27Sと727、B1773S が73S(2)とP773 の2件出ていた。
+  // 同じ時刻＋同じ列車番号＋同じ行先で、数字3桁でない運番の候補がある場合だけ落とす
+  // （数字3桁運番しか無い列車や、本物の併結は消さない）。
+  const isThreeDigitUnban = u => /^P?\d{3}$/.test(String(u || "").trim());
+  const trainKeysWithOtherUnban = new Set();
+  list.forEach(c => {
+    if (c.trainNumber && c.unban && !isThreeDigitUnban(c.unban)) {
+      trainKeysWithOtherUnban.add([formatHM(c.time), c.trainNumber, c.bound || ""].join("|"));
+    }
+  });
+  list = list.filter(c => {
+    if (!c.trainNumber || !isThreeDigitUnban(c.unban)) return true;
+    return !trainKeysWithOtherUnban.has([formatHM(c.time), c.trainNumber, c.bound || ""].join("|"));
   });
   // 路線マスタの「貫通」がTRUEの路線（複々線で、同じ分に出る別々の列車が並ぶ等）は、同じ時刻でも併結とみなさず、そのまま別々の候補にする（1.61.0）
   if (noMerge) return list.slice();
