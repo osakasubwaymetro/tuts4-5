@@ -1,4 +1,10 @@
-// trainpos.js v1.48.5
+// trainpos.js v1.49.0
+// 1.49.0: 「最終」ラベルを追加。同じ路線（読み込み元の路線）・同じ方向・同じ行先で、
+//         表示中の路線の駅を共有する後発の営業列車がその運行日に無い列車は、
+//         種別・行先ラベルの頭に「最終」バッジを付ける。判定は表示中の列車だけでなく
+//         その運行日のダイヤ全体（臨時列車・臨時ダイヤ含む。runsOn でその日に走るもの）で行い、
+//         種別や停車駅の違い（急行／各停など）は区別しない。回送・臨時・団体は
+//         対象にも後発の判定材料にも入れない。併結は各列車ごとに判定する。
 // 1.48.5: 併結にまとめるかどうかの「貫通」判定を、表示中／並走路線ではなく、
 //         その運用の所属路線（ダイヤ一覧の「路線」列に書かれた路線）の設定で見るようにした。
 //         例：1935E（運番350＋440の併結、所属は東海道本線・上野東京ライン・高崎線等＝併結TRUE）は、
@@ -1661,6 +1667,59 @@
     return out;
   }
 
+  /* ---------- 最終列車（1.49.0） ---------- */
+  // その運行日(sd)に走る列車の中で「最終」の列車のSetを返す。
+  // 同じ路線(srcRoute)・同じ方向・同じ行先で、表示中の路線の駅を共有する後発の営業列車が無い列車が最終。
+  // 種別・停車駅の違いは区別しない。回送・臨時・団体は対象にも後発の材料にもしない。
+  // 後発かどうかは始発時刻(trainRangeのlo)で比べ、同時刻（併結の各列車など）は互いを消さない。
+  function finalTrainsFor(ctx, sd, hol) {
+    const cacheKey = ymd(sd) + "|" + (st.pattern || "") + "|" + (hol ? 1 : 0) + "|" + ctx.routeVal;
+    if (st._finFor === st.trains && st._finCache && st._finCache.has(cacheKey)) return st._finCache.get(cacheKey);
+    const { idxOf } = routeInfo(ctx);
+    const N = (ctx.stationsOnRoute || []).length;
+    const groups = new Map(); // 路線|方向|行先 → [{tr, lo, on:Set(表示路線の駅index)}]
+    (st.trains || []).forEach(tr => {
+      if (!runsOn(tr, sd, hol)) return;
+      const tb = typeBound({ train: tr });
+      if (!tb.bound || RED_TYPES.has(String(tb.type || "").trim())) return;
+      const on = new Set(); let sign = 0, prevI = null;
+      (tr.stops || []).forEach(sp => {
+        const i = idxOf.get(sp.s);
+        if (i == null) return;
+        on.add(i);
+        if (!sign && prevI != null && i !== prevI) {
+          sign = Math.sign(i - prevI);
+          if (ctx.isLoop && N > 2 && Math.abs(i - prevI) > N / 2) sign = -sign; // 環状線の継ぎ目を跨いだら向きは逆
+        }
+        prevI = i;
+      });
+      if (!on.size || !sign) return; // 表示中の路線を通らない列車は判定に入れない
+      const lo = trainRange(tr)[0];
+      if (lo == null) return;
+      const k = (tr.srcRoute || "") + "|" + sign + "|" + tb.bound;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push({ tr, lo, on });
+    });
+    const out = new Set();
+    groups.forEach(list => {
+      list.sort((a, b) => b.lo - a.lo); // 後発から見る
+      const laterOn = new Set(); // 自分より後発の列車が通る表示路線の駅
+      let i = 0;
+      while (i < list.length) {
+        let j = i;
+        while (j < list.length && list[j].lo === list[i].lo) j++; // 同時刻は互いを消さない
+        for (let k = i; k < j; k++) {
+          if (![...list[k].on].some(x => laterOn.has(x))) out.add(list[k].tr);
+        }
+        for (let k = i; k < j; k++) list[k].on.forEach(x => laterOn.add(x));
+        i = j;
+      }
+    });
+    if (st._finFor !== st.trains) { st._finFor = st.trains; st._finCache = new Map(); }
+    st._finCache.set(cacheKey, out);
+    return out;
+  }
+
   /* ---------- 留置（営業運転していない運用が留まっている駅） ---------- */
   // 運用（sheetKey）ごとに、その日の列車を時刻順に並べて「いま走っていない」運用の居場所を決める。路線JSONの時刻だけで判定し、推測はしない
   //  ・最初の発車前 → 最初の列車の始発駅  ・最後の到着後 → 最後の列車の終着駅（運行日の切り替え3:00まで）
@@ -1924,6 +1983,13 @@
     const { date, sec } = currentNow();
     const posSec = st.live ? sec - MOVE_OFFSET_SEC : sec; // ライブ表示は位置の判定を一律30秒遅らせる（時計表示は現在時刻のまま）
     const active = computeActive(ctx, posSec, date);
+    // 最終列車の判定（1.49.0）。運行日ごとに、その日のダイヤ全体で見る
+    const finBySd = new Map();
+    active.forEach(a => {
+      const k = ymd(a.serviceDate);
+      if (!finBySd.has(k)) { try { finBySd.set(k, finalTrainsFor(ctx, a.serviceDate, isHoliday(a.serviceDate))); } catch (e) { finBySd.set(k, new Set()); } }
+    });
+    const isFinalTrain = a => { const s = finBySd.get(ymd(a.serviceDate)); return !!(s && s.has(a.train)); };
     const ridesIdx = indexRides(st.rides);
     const rideOnlyList = computeRideOnly(ctx, posSec, date);
     // 留置：営業運転していない運用が留まっている駅に「留置 N」を出す（行の高さを測る前に足す＝位置がずれない）
@@ -2125,7 +2191,7 @@
         const tb = typeBound(a);
         const defIcons = a.train.defaultIcons || [];
         const badge = a.train.trainNumber || (a.train.unban ? "運" + a.train.unban : "");
-        return { badge, defIcons, label: labelHtml(a.train.srcRoute || (st.ctx && st.ctx.routeVal) || "", tb.type, tb.bound) };
+        return { badge, defIcons, label: labelHtml(a.train.srcRoute || (st.ctx && st.ctx.routeVal) || "", tb.type, tb.bound, isFinalTrain(a)) };
       });
       const plan = slotPlan(p);
       const nM = mviews.length;
@@ -2186,9 +2252,9 @@
     if (RED_TYPES.has(t)) return "#d32f2f";
     return (st.sujiColor && st.sujiColor.get(String(route || "") + "\t" + t)) || "";
   }
-  function labelHtml(route, type, bound) {
+  function labelHtml(route, type, bound, isFinal) {
     const t = String(type || "").trim();
-    let chip = "";
+    let chip = isFinal ? `<span class="tp-final">最終</span>` : ""; // 最終列車バッジ（1.49.0）
     if (t) {
       const c = typeColor(route, t);
       let style = "";
@@ -2197,7 +2263,7 @@
         const fg = (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? "#111" : "#fff";
         style = ` style="background:${c};color:${fg};border-color:${c}"`;
       }
-      chip = `<span class="tp-chip"${style}>${esc(t)}</span>`;
+      chip += `<span class="tp-chip"${style}>${esc(t)}</span>`;
     }
     return (RED_TYPES.has(t) ? RED_MARK : "") + chip + esc(bound || "");
   }

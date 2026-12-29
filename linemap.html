@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.94 -->
+<!-- version: 1.33.95 -->
+<!-- 1.33.95: trainpos.js 1.49.0（最終列車に「最終」バッジ。同じ路線・方向・行先の後発がその運行日に無い列車）。tp-final の CSS を追加 -->
 <!-- 1.33.94: trainpos.js 1.48.5（併結まとめの貫通判定を所属路線の設定で見る。1935Eが山手線並走で分かれて表示される問題） -->
 <!-- 1.33.93: trainpos.js 1.48.4（運番表記違いの重複列車は数字3桁運番の方を落とす。scripts.js 1.63.8の走行位置版） -->
 <!-- 1.33.92: trainnavi.js 1.16.30（車掌タブ一覧の扉方向切替を場面別に限定） -->
@@ -480,6 +481,7 @@
   .tp-label { background:#111; color:#fff; border-radius:3px; padding:0 4px; font-size:9px; line-height:13px; white-space:nowrap; max-width:76px; overflow:hidden; text-overflow:ellipsis; margin-top:-3px; }
   .tp-label-red { background:#d32f2f; color:#fff; }
   .tp-chip { display:inline-block; border:1px solid rgba(255,255,255,.85); border-radius:2px; padding:0 2px; margin-right:2px; line-height:11px; font-size:9px; vertical-align:top; }
+  .tp-final { display:inline-block; background:#f5c518; color:#111; font-weight:700; border-radius:2px; padding:0 2px; margin-right:2px; line-height:11px; font-size:9px; vertical-align:top; }
   .tp-scroll { text-overflow:clip; }
   .tp-scroll > span { display:inline-block; animation: tpMq var(--t,3s) linear infinite alternate; animation-delay: var(--dl,0s); will-change:transform; }
   @keyframes tpMq { 0%,18% { transform:translateX(0); } 82%,100% { transform:translateX(calc(-1 * var(--d,0px))); } }
@@ -724,7 +726,7 @@
 <script src="trainnavi.js?v=1.16.32"></script>
 <script src="diagram_static.js?v=1.5.0"></script>
 <script src="pass_estimate.js?v=1.0.0"></script>
-<script src="trainpos.js?v=1.48.5"></script>
+<script src="trainpos.js?v=1.49.0"></script>
 <script>initNav("乗車路線マップ確認用");</script>
 <script>
 const username = checkLogin();
