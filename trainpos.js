@@ -1,4 +1,7 @@
-// trainpos.js v1.49.0
+// trainpos.js v1.49.1
+// 1.49.1: 「最終」バッジの表示位置を変更。種別・行先ラベルの頭に付けると横に長くなって
+//         行先が切れるため、列車番号ラベルの中（番号の左）に黄色チップとして入れる。
+//         併結は最終の列車の番号の左にだけ付く。種別・行先ラベルは従来の幅に戻る。
 // 1.49.0: 「最終」ラベルを追加。同じ路線（読み込み元の路線）・同じ方向・同じ行先で、
 //         表示中の路線の駅を共有する後発の営業列車がその運行日に無い列車は、
 //         種別・行先ラベルの頭に「最終」バッジを付ける。判定は表示中の列車だけでなく
@@ -2191,7 +2194,7 @@
         const tb = typeBound(a);
         const defIcons = a.train.defaultIcons || [];
         const badge = a.train.trainNumber || (a.train.unban ? "運" + a.train.unban : "");
-        return { badge, defIcons, label: labelHtml(a.train.srcRoute || (st.ctx && st.ctx.routeVal) || "", tb.type, tb.bound, isFinalTrain(a)) };
+        return { badge, defIcons, fin: isFinalTrain(a), label: labelHtml(a.train.srcRoute || (st.ctx && st.ctx.routeVal) || "", tb.type, tb.bound) };
       });
       const plan = slotPlan(p);
       const nM = mviews.length;
@@ -2208,10 +2211,14 @@
       const multi = views.length > 1;
       const nums = [...new Set(views.map(v => v.num).filter(Boolean))];
       const labels = [...new Set(mviews.map(v => v.label))];
-      const badges = [...new Set(mviews.map(v => v.badge).filter(Boolean))];
+      // 列番ラベル：同じ番号は1つにまとめ、最終の列車は番号の左に「最終」チップを付ける（1.49.1）
+      const badgeMap = new Map();
+      mviews.forEach(v => { if (v.badge) badgeMap.set(v.badge, !!(badgeMap.get(v.badge) || v.fin)); });
+      const badges = [...badgeMap.entries()];
+      const anyFin = badges.some(([, f]) => f) || (!badges.length && mviews.some(v => v.fin)); // 列番が無い列車はチップだけ出す
       el.className = "tp-train tp-" + side + (p.a.pos.atStation ? " tp-stop" : "") + (multi ? " tp-coupled" : "");
       el.innerHTML = `
-        <div class="tp-badge">${esc(badges.join("+"))}</div>
+        <div class="tp-badge${anyFin ? " tp-badge-final" : ""}">${badges.length ? badges.map(([b, f]) => (f ? `<span class="tp-final">最終</span>` : "") + esc(b)).join("+") : (anyFin ? `<span class="tp-final">最終</span>` : "")}</div>
         ${views.map(v => `<div class="tp-icon" data-mi="${v.mi}" data-slot="${v.slot}"><img src="${esc(v.icon)}" ${v.defIcons.length > 1 ? `data-icons="${esc(v.defIcons.join("\n"))}"` : ""} alt="" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${FALLBACK_TRAIN_IMAGE}';"></div>`).join("")}
         ${labels.map(labDiv).join("")}
         ${nums.map((n, i) => `<div class="tp-num">${esc(n)}${i < nums.length - 1 ? "+" : ""}</div>`).join("")}`;
@@ -2252,9 +2259,9 @@
     if (RED_TYPES.has(t)) return "#d32f2f";
     return (st.sujiColor && st.sujiColor.get(String(route || "") + "\t" + t)) || "";
   }
-  function labelHtml(route, type, bound, isFinal) {
+  function labelHtml(route, type, bound) {
     const t = String(type || "").trim();
-    let chip = isFinal ? `<span class="tp-final">最終</span>` : ""; // 最終列車バッジ（1.49.0）
+    let chip = "";
     if (t) {
       const c = typeColor(route, t);
       let style = "";
