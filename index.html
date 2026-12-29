@@ -10,7 +10,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>新規投稿</title>
-  <!-- version: 1.34.7 -->
+  <!-- version: 1.34.8 -->
+  <!-- 1.34.8: scripts.js 1.63.10（候補を選択したら発車時刻の下に列番を文字で表示。#selectedTrainNumber を追加） -->
   <!-- 1.34.7: scripts.js 1.63.9（候補の併結まとめの貫通判定を所属路線の設定で見る） -->
   <!-- 1.34.6: scripts.js 1.63.8（過去の乗車記録から選ぶ：同じ列車の運番表記違い重複で数字3桁運番の方を落とす） -->
   <!-- 1.34.5: scripts.js 1.63.7（過去の乗車記録から選ぶ：併結候補の右側表示に列車番号を追加） -->
@@ -824,6 +825,7 @@
   
   <label><h3>発車時刻</h3></label>
   <input type="datetime-local" id="departing_time">
+  <div id="selectedTrainNumber" style="display:none; margin-top:4px; font-size:14px; color:#555;"></div>
   <label class="toggle-row">
     <input type="checkbox" id="isExtraTrain">
     <span>臨時列車（過去の乗車記録の候補には出さない）</span>
@@ -984,7 +986,7 @@
 <script src="idbcache.js?v=1.0.0"></script>
 <script src="dayrule.js?v=1.2.0"></script>
 <script src="diagram_static.js?v=1.5.0"></script>
-<script src="scripts.js?v=1.63.9"></script>
+<script src="scripts.js?v=1.63.10"></script>
 <script>
   const username = checkLogin();
 
@@ -1039,6 +1041,8 @@
     setAndTriggerFirst(".station-select",  sc.station);
     setAndTriggerFirst(".sujitype-select", sc.sujitype);
     setAndTriggerFirst(".bound-select",    sc.bound);
+
+    if (typeof setSelectedTrainNumberLabel === "function") setSelectedTrainNumberLabel(null);
 
     // 選択をリセット（次回も使えるように）
     document.getElementById("shortcutSelect").value = "";

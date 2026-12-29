@@ -1,4 +1,10 @@
-// version: 1.63.9
+// version: 1.63.10
+// 1.63.10: 候補（ダイヤ候補）を選択したら、発車時刻入力欄の下に選択した列車の
+//         列車番号（列番）を文字で表示するようにした（index.html の
+//         #selectedTrainNumber）。併結候補で列番が複数ある場合は重複を除いて
+//         「列番：123M + 456M」のように並べる。列番が無い候補・過去の乗車記録や
+//         手入力を選んだ時・手動で時刻を変えた時・リセット時は表示を消す。
+//         表示だけの変更で、投稿データ・候補の絞り込み・車番自動入力には影響しない。
 // 1.63.9: 「過去の乗車記録から選ぶ」のダイヤ候補の併結まとめで、貫通判定を
 //         選択中の路線ではなく、その運用の所属路線（ダイヤ一覧の「路線」列）の
 //         設定で見るようにした（trainpos.js 1.48.5 と同じ判定）。所属路線のどれかが
@@ -1041,6 +1047,7 @@ function resetForm() {
 
   const timeEl = document.getElementById("departing_time");
   if (timeEl) timeEl.value = "";
+  setSelectedTrainNumberLabel(null);
   _formCountTouched = false;
   setFormCount(1, 1);
   const memoEl = document.getElementById("memo");
@@ -2526,6 +2533,7 @@ function renderManualEntryForm(routeVal) {
     const manualExtraEl = document.getElementById("manualIsExtraTrain");
     if (extraEl) extraEl.checked = !!manualExtraEl?.checked;
 
+    setSelectedTrainNumberLabel(null); // 手入力は列番が分からないので消す
     closeHistoryModal();
   };
 }
@@ -2548,13 +2556,28 @@ function setNoDiagramMemo(on) {
 }
 // 手で時刻を変えた時（プログラムが入れた時は反応しない）
 document.getElementById("departing_time")?.addEventListener("change", e => {
-  if (e.isTrusted) setNoDiagramMemo(true);
+  if (e.isTrusted) { setNoDiagramMemo(true); setSelectedTrainNumberLabel(null); }
 });
+
+// 候補を選択した時、発車時刻の下に列番を文字で出す（1.63.10）。表示だけ。
+// 併結で列番が複数ある場合は重複を除いて並べる。列番が無ければ消す
+function setSelectedTrainNumberLabel(c) {
+  const el = document.getElementById("selectedTrainNumber");
+  if (!el) return;
+  const numbers = c
+    ? [...new Set([c.trainNumber, ...(c.coupled || []).map(m => m.trainNumber)]
+        .map(v => String(v || "").trim()).filter(Boolean))]
+    : [];
+  el.textContent = numbers.length ? `列番：${numbers.join(" + ")}` : "";
+  el.style.display = numbers.length ? "" : "none";
+}
 
 function applyHistoryCandidate(c) {
   // ダイヤの候補ならメモの「ダイヤなし」を外し、過去の乗車記録（ダイヤ以外の履歴）なら付ける
   if (c.isDiagram) setNoDiagramMemo(false);
   else if (!c.isShortcut) setNoDiagramMemo(true);
+  // 列番表示：ダイヤ候補ならその列番を出し、過去の乗車記録・ショートカットなら消す
+  setSelectedTrainNumberLabel(c.isDiagram ? c : null);
   if (c.isDiagram) {
     const pad = n => String(n).padStart(2, "0");
     const now = new Date();
@@ -3656,6 +3679,7 @@ async function applyTrainPrefillFromMap() {
     if (p.sec != null) d.setHours(Math.floor(p.sec / 3600) % 24, Math.floor((p.sec % 3600) / 60), 0, 0);
     applyHistoryCandidate({
       isDiagram: true, time: d, isExtra: !!p.isExtra, type: p.type || "", bound: p.bound || "",
+      trainNumber: p.trainNumber || "",
       coupled: p.coupled && p.coupled.length >= 2 ? p.coupled : null
     });
     await wait(400);
