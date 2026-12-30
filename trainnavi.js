@@ -1,4 +1,7 @@
-// trainnavi.js v1.16.32
+// trainnavi.js v1.16.33
+// 1.16.33: 車掌モード一覧の駅バー「発車前」ボタンは、停車中放送が
+//        設定されている駅だけに出す（ユーザー指示）。停車中放送の
+//        ない駅ではボタンを出さない。
 // 1.16.32: 地点独自順（parts）の本編・乗換で、英語等の表示が
 //        「英：本編」になっていたのを修正（ユーザー報告）。表示は
 //        従来どおり全言語とも日本語文（本編は textJa、乗換は
@@ -1370,7 +1373,7 @@
     const bound = (nv.meta && nv.meta.bound) || (nv.ev.length ? nv.ev[nv.ev.length - 1].name : "");
     const num = (nv.meta && nv.meta.number) || "";
     const rows = items.map(it => {
-      if (it.station) return `<div class="ta-stbar"><span class="dot"></span>${esc(it.station)}${it.k < nv.ev.length - 1 ? `<button type="button" class="ta-prebtn" data-act="preopen" data-v="${it.k}">発車前</button>` : ""}</div>`;
+      if (it.station) return `<div class="ta-stbar"><span class="dot"></span>${esc(it.station)}${it.k < nv.ev.length - 1 && condStopPoints(it.k).length ? `<button type="button" class="ta-prebtn" data-act="preopen" data-v="${it.k}">発車前</button>` : ""}</div>`;
       const sc = it.scene, idx = scenes.indexOf(sc);
       const cls = idx === cur ? "next" : (idx < auto || nv.cond.done.has(sc.id)) ? "done" : sc.kind;
       return `<div class="ta-scene ${cls}" data-act="scene" data-v="${sc.id}" ${idx === cur ? 'id="taCurRow"' : ""}>
