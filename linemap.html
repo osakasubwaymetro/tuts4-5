@@ -7,7 +7,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>乗車路線マップ確認用</title>
-<!-- version: 1.33.97 -->
+<!-- version: 1.33.98 -->
+<!-- 1.33.98: trainpos.js 1.49.2（「最終」判定修正：行先駅に後から停まる列車があれば最終にしない） -->
 <!-- 1.33.97: trainnavi.js 1.16.33（停車中放送のない駅の発車前ボタンを非表示） -->
 <!-- 1.33.96: trainpos.js 1.49.1（「最終」バッジを種別・行先ラベルから列番ラベル内へ移動。行先が切れないように） -->
 <!-- 1.33.95: trainpos.js 1.49.0（最終列車に「最終」バッジ。同じ路線・方向・行先の後発がその運行日に無い列車）。tp-final の CSS を追加 -->
@@ -729,7 +730,7 @@
 <script src="trainnavi.js?v=1.16.33"></script>
 <script src="diagram_static.js?v=1.5.0"></script>
 <script src="pass_estimate.js?v=1.0.0"></script>
-<script src="trainpos.js?v=1.49.1"></script>
+<script src="trainpos.js?v=1.49.2"></script>
 <script>initNav("乗車路線マップ確認用");</script>
 <script>
 const username = checkLogin();

@@ -1,4 +1,8 @@
-// trainpos.js v1.49.1
+// trainpos.js v1.49.2
+// 1.49.2: 「最終」判定を修正。行先が同じ列車だけで比べると、途中駅止まりの最後の列車に
+//         終電マークが付いてしまう（例：喜連瓜破止まりの最後の後も、喜連瓜破に停まる
+//         八尾南行きが走る）。同じ路線・同じ方向で、その列車の行先駅に後から停まる
+//         営業列車が無い場合だけ最終とする。
 // 1.49.1: 「最終」バッジの表示位置を変更。種別・行先ラベルの頭に付けると横に長くなって
 //         行先が切れるため、列車番号ラベルの中（番号の左）に黄色チップとして入れる。
 //         併結は最終の列車の番号の左にだけ付く。種別・行先ラベルは従来の幅に戻る。
@@ -1670,53 +1674,51 @@
     return out;
   }
 
-  /* ---------- 最終列車（1.49.0） ---------- */
+  /* ---------- 最終列車（1.49.0、判定修正1.49.2） ---------- */
   // その運行日(sd)に走る列車の中で「最終」の列車のSetを返す。
-  // 同じ路線(srcRoute)・同じ方向・同じ行先で、表示中の路線の駅を共有する後発の営業列車が無い列車が最終。
-  // 種別・停車駅の違いは区別しない。回送・臨時・団体は対象にも後発の材料にもしない。
-  // 後発かどうかは始発時刻(trainRangeのlo)で比べ、同時刻（併結の各列車など）は互いを消さない。
+  // 同じ路線(srcRoute)・同じ方向で、その列車の行先駅（表示路線に無ければ表示路線上の
+  // 最後の停車駅）に、その列車より後に停まる営業列車が無い列車が最終。
+  // 行先が違っても、その駅に停まって先へ行く後発があれば最終ではない
+  // （例：喜連瓜破止まりの最後の後も喜連瓜破に停まる八尾南行きがあれば付かない）。
+  // 通過するだけの後発は数えない。回送・臨時・団体は対象にも後発の材料にもしない。
   function finalTrainsFor(ctx, sd, hol) {
     const cacheKey = ymd(sd) + "|" + (st.pattern || "") + "|" + (hol ? 1 : 0) + "|" + ctx.routeVal;
     if (st._finFor === st.trains && st._finCache && st._finCache.has(cacheKey)) return st._finCache.get(cacheKey);
     const { idxOf } = routeInfo(ctx);
     const N = (ctx.stationsOnRoute || []).length;
-    const groups = new Map(); // 路線|方向|行先 → [{tr, lo, on:Set(表示路線の駅index)}]
+    const groups = new Map(); // 路線|方向 → [{tr, destI, destT, stopT:Map(駅index→時刻)}]
     (st.trains || []).forEach(tr => {
       if (!runsOn(tr, sd, hol)) return;
       const tb = typeBound({ train: tr });
       if (!tb.bound || RED_TYPES.has(String(tb.type || "").trim())) return;
-      const on = new Set(); let sign = 0, prevI = null;
+      const stopT = new Map(); let sign = 0, prevI = null, lastI = null, lastT = null;
       (tr.stops || []).forEach(sp => {
         const i = idxOf.get(sp.s);
         if (i == null) return;
-        on.add(i);
+        const t = sp.a != null ? sp.a : sp.d;
+        if (!sp.pass && t != null && !stopT.has(i)) stopT.set(i, t);
         if (!sign && prevI != null && i !== prevI) {
           sign = Math.sign(i - prevI);
-          if (ctx.isLoop && N > 2 && Math.abs(i - prevI) > N / 2) sign = -sign; // 環状線の継ぎ目を跨いだら向きは逆
+          if (ctx.isLoop && N > 2 && Math.abs(i - prevI) > N / 2) sign = -sign;
         }
         prevI = i;
+        if (!sp.pass) { lastI = i; lastT = t; }
       });
-      if (!on.size || !sign) return; // 表示中の路線を通らない列車は判定に入れない
-      const lo = trainRange(tr)[0];
-      if (lo == null) return;
-      const k = (tr.srcRoute || "") + "|" + sign + "|" + tb.bound;
+      if (!stopT.size || !sign) return;
+      const boundI = idxOf.get(tb.bound);
+      const destI = boundI != null && stopT.has(boundI) ? boundI : lastI;
+      const destT = destI != null ? stopT.get(destI) : lastT;
+      if (destI == null || destT == null) return;
+      const k = (tr.srcRoute || "") + "|" + sign;
       if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push({ tr, lo, on });
+      groups.get(k).push({ tr, destI, destT, stopT });
     });
     const out = new Set();
     groups.forEach(list => {
-      list.sort((a, b) => b.lo - a.lo); // 後発から見る
-      const laterOn = new Set(); // 自分より後発の列車が通る表示路線の駅
-      let i = 0;
-      while (i < list.length) {
-        let j = i;
-        while (j < list.length && list[j].lo === list[i].lo) j++; // 同時刻は互いを消さない
-        for (let k = i; k < j; k++) {
-          if (![...list[k].on].some(x => laterOn.has(x))) out.add(list[k].tr);
-        }
-        for (let k = i; k < j; k++) list[k].on.forEach(x => laterOn.add(x));
-        i = j;
-      }
+      list.forEach(a => {
+        const later = list.some(b => b !== a && b.stopT.has(a.destI) && b.stopT.get(a.destI) > a.destT);
+        if (!later) out.add(a.tr);
+      });
     });
     if (st._finFor !== st.trains) { st._finFor = st.trains; st._finCache = new Map(); }
     st._finCache.set(cacheKey, out);
